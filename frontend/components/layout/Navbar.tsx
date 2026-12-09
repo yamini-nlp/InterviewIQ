@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Menu, Sun, Moon, LogOut, Settings as SettingsIcon } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
@@ -50,6 +51,7 @@ function initials(name: string): string {
 }
 
 function UserMenu() {
+  const router = useRouter();
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -134,6 +136,7 @@ function UserMenu() {
             onClick={async () => {
               close();
               await logout();
+              router.push("/login");
             }}
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-error-500 hover:bg-error-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-inset"
           >
