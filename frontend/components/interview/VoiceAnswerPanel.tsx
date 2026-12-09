@@ -168,7 +168,7 @@ export function VoiceAnswerPanel({
     return (
       <div className="flex items-center gap-2 text-sm text-neutral-400" role="status" aria-live="polite">
         <Loader2 size={14} className="animate-spin" />
-        Time's up. Analyzing your response...
+        Processing your answer...
       </div>
     );
   }
