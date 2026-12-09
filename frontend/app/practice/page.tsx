@@ -53,9 +53,13 @@ export default function Practice() {
 
   useEffect(() => {
     const s = loadSession();
-    if (!s) { router.push("/setup"); return; }
+    if (!s || !Array.isArray(s.questions) || s.questions.length === 0) { router.push("/setup"); return; }
     setSession(s);
-  }, []);
+  }, [router]);
+
+  const handleFaceIssue = useCallback((issue: "no_face" | "multiple_faces") => {
+    if (started) cheating.recordEvent(issue);
+  }, [started, cheating]);
 
   const handleBegin = useCallback(() => {
     if (!session) return;
@@ -92,7 +96,8 @@ export default function Practice() {
       const fb = await evaluateAnswer({ session_id: session.session_id, question_id: current.id, question_text: current.text, question_category: current.category, question_difficulty: current.difficulty, answer_text: ans, job_role: session.job_role });
       setFeedback(fb);
       toast({ title: "Answer submitted", description: "Your feedback is ready.", variant: "success" });
-      const fbText = `Score: ${fb.score} out of 10. ${fb.feedback || ""}`;
+      const spokenHighlights = [fb.strengths?.[0], fb.weaknesses?.[0]].filter(Boolean).join(". ");
+      const fbText = `Score: ${fb.score} out of 10. ${spokenHighlights}`;
       speak(fbText.slice(0, 180));
 
       mlim.analyze({ sessionId: session.session_id, questionId: current.id, questionText: current.text, answerText: ans, jobRole: session.job_role, faceSnapshot: faceData as Record<string, unknown> | null })
@@ -210,6 +215,7 @@ export default function Practice() {
                 mlimAnalysis={mlim.latestAnalysis}
                 mlimAnalyzing={mlim.isAnalyzing}
                 onFaceData={setFaceData}
+                onFaceIssue={handleFaceIssue}
                 suspended={cheating.suspended}
                 streamRef={videoStreamRef}
               />
