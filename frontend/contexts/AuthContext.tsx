@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { getUser, setUser, clearTokens, fetchCurrentUser } from "@/lib/auth";
+import { clearSession } from "@/lib/storage";
 
 interface User {
   id: string;
@@ -108,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
     }
     clearTokens();
+    clearSession();
     setUserState(null);
     setToken(null);
   }, []);
