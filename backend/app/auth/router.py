@@ -14,6 +14,7 @@ from app.core.logging_config import set_user_id
 from app.config import settings
 from datetime import datetime, timezone, timedelta
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 import logging
 import uuid
 import re
@@ -26,6 +27,10 @@ ACCESS_COOKIE = "iq_access_token"
 REFRESH_COOKIE = "iq_refresh_token"
 
 GENERIC_INVALID_CREDENTIALS_MESSAGE = "Invalid credentials"
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MAX_EMAIL_LENGTH = 254
+MAX_NAME_LENGTH = 100
 
 
 def _cookie_settings() -> tuple[bool, str]:
@@ -115,27 +120,36 @@ async def register(req: RegisterRequest, request: Request, response: Response):
         limit=10,
         window_seconds=3600,
     )
+    email = req.email.lower().strip()
+    name = req.name.strip()
+    if not email or len(email) > MAX_EMAIL_LENGTH or not _EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address")
+    if not name or len(name) > MAX_NAME_LENGTH:
+        raise HTTPException(status_code=400, detail="Please enter your name (up to 100 characters)")
     validate_password(req.password)
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
-    existing = await db.users.find_one({"email": req.email.lower().strip()})
+    existing = await db.users.find_one({"email": email})
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
     user_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
-    await db.users.insert_one(
-        {
-            "id": user_id,
-            "email": req.email.lower().strip(),
-            "name": req.name.strip(),
-            "password_hash": hash_password(req.password),
-            "created_at": now,
-            "last_login": None,
-            "failed_attempts": 0,
-            "locked_until": None,
-        }
-    )
+    try:
+        await db.users.insert_one(
+            {
+                "id": user_id,
+                "email": email,
+                "name": name,
+                "password_hash": hash_password(req.password),
+                "created_at": now,
+                "last_login": None,
+                "failed_attempts": 0,
+                "locked_until": None,
+            }
+        )
+    except DuplicateKeyError:
+        raise HTTPException(status_code=400, detail="Email already registered")
     access = create_access_token(user_id)
     refresh, jti = create_refresh_token(user_id)
     expire_at = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
@@ -147,8 +161,8 @@ async def register(req: RegisterRequest, request: Request, response: Response):
         "access_token": access,
         "user": {
             "id": user_id,
-            "email": req.email.lower().strip(),
-            "name": req.name.strip(),
+            "email": email,
+            "name": name,
         },
     }
 
