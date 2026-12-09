@@ -19,7 +19,7 @@ export function SessionCard({ session }: { session: Session }) {
           {session.mode}
         </span>
       </div>
-      {session.overall_score !== undefined && (
+      {typeof session.overall_score === "number" && (
         <div className="flex items-center gap-2 mb-3">
           <BarChart2 size={12} className="text-neutral-500" />
           <span className={`text-sm font-bold ${scoreColor(session.overall_score)}`}>{session.overall_score}/10</span>
