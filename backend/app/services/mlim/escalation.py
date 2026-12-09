@@ -32,7 +32,7 @@ def evaluate_escalation(analysis: MLIMAnalysis) -> Optional[EscalationRecord]:
     return EscalationRecord(
         session_id=analysis.session_id,
         user_id="",
-        analysis_id=None,
+        analysis_id=analysis.id,
         reason=reason,
         intent_label=intent_label,
         entropy=entropy,
