@@ -4,18 +4,37 @@ import { getSessions } from "@/lib/api";
 import { Session } from "@/types";
 import { SessionCard } from "@/components/dashboard/SessionCard";
 import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Loader2, Plus } from "lucide-react";
 import Link from "next/link";
 
 export default function Dashboard() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
     getSessions()
-      .then((d) => { setSessions(d.sessions); setLoading(false); })
-      .catch(() => setLoading(false));
-  }, []);
+      .then((d) => {
+        if (cancelled) return;
+        setSessions(d.sessions);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(e instanceof Error ? e.message : "Couldn't load your sessions.");
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
 
   return (
     <div className="min-h-screen bg-neutral-50">
@@ -31,6 +50,8 @@ export default function Dashboard() {
           <div className="flex items-center justify-center py-20">
             <Loader2 className="animate-spin text-accent" />
           </div>
+        ) : error ? (
+          <ErrorState message={error} onRetry={() => setReloadKey((k) => k + 1)} />
         ) : sessions.length === 0 ? (
           <div className="text-center py-20">
             <p className="text-neutral-500 mb-4">No sessions yet. Start your first interview!</p>
