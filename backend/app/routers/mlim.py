@@ -371,7 +371,7 @@ async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depen
             logger.error(
                 f"MLIM streaming error for session {request.session_id}: {e}", exc_info=True
             )
-            yield _sse_event({"type": "error", "message": str(e)})
+            yield _sse_event({"type": "error", "message": "MLIM analysis failed. Please try again."})
 
     return StreamingResponse(
         event_generator(),
