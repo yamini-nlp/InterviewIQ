@@ -2,6 +2,18 @@ import { refreshAccessToken } from "@/lib/auth";
 
 const BASE = "/api/proxy";
 
+function extractErrorMessage(body: any, fallback: string): string {
+  const detail = body?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((d: any) => (typeof d === "string" ? d : d?.msg))
+      .filter((m: unknown): m is string => typeof m === "string" && m.length > 0);
+    if (messages.length > 0) return messages.join("; ");
+  }
+  return fallback;
+}
+
 async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const makeRequest = async () => {
     const headers: Record<string, string> = {
@@ -27,8 +39,8 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   }
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Request failed" }));
-    throw new Error(err.detail || "Request failed");
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Request failed"));
   }
   return res.json();
 }
@@ -50,7 +62,15 @@ export async function generateQuestions(payload: {
 
 export async function transcribeAudio(blob: Blob): Promise<{ transcript: string }> {
   const form = new FormData();
-  form.append("audio", blob, "audio.webm");
+  const mimeType = (blob.type || "audio/webm").toLowerCase();
+  const extension = mimeType.includes("mp4")
+    ? "m4a"
+    : mimeType.includes("ogg")
+    ? "ogg"
+    : mimeType.includes("wav")
+    ? "wav"
+    : "webm";
+  form.append("audio", blob, `audio.${extension}`);
 
   const doFetch = () => {
     const controller = new AbortController();
@@ -87,7 +107,10 @@ export async function transcribeAudio(blob: Blob): Promise<{ transcript: string 
     }
   }
 
-  if (!res.ok) throw new Error("Transcription failed");
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Transcription failed"));
+  }
   return res.json();
 }
 
@@ -146,8 +169,8 @@ export async function downloadReportPDF(session_id: string): Promise<Blob> {
     res = await doFetch();
   }
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Couldn't generate the PDF. Please try again." }));
-    throw new Error(err.detail || "Couldn't generate the PDF. Please try again.");
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Couldn't generate the PDF. Please try again."));
   }
   return res.blob();
 }
