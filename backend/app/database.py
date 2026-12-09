@@ -9,18 +9,26 @@ client = None
 db = None
 
 
+def _requires_tls(url: str) -> bool:
+    lowered = url.lower()
+    if lowered.startswith("mongodb+srv://"):
+        return True
+    return "tls=true" in lowered or "ssl=true" in lowered
+
+
 async def connect_db():
     global client, db
     try:
-        client = AsyncIOMotorClient(
-            settings.mongodb_url,
-            tlsCAFile=certifi.where(),
-            serverSelectionTimeoutMS=10000,
-            connectTimeoutMS=10000,
-            socketTimeoutMS=30000,
-            maxPoolSize=50,
-            minPoolSize=5,
-        )
+        client_kwargs = {
+            "serverSelectionTimeoutMS": 10000,
+            "connectTimeoutMS": 10000,
+            "socketTimeoutMS": 30000,
+            "maxPoolSize": 50,
+            "minPoolSize": 5,
+        }
+        if _requires_tls(settings.mongodb_url):
+            client_kwargs["tlsCAFile"] = certifi.where()
+        client = AsyncIOMotorClient(settings.mongodb_url, **client_kwargs)
         await client.admin.command("ping")
         db = client[settings.db_name]
         await _ensure_indexes()
@@ -46,7 +54,30 @@ async def _ensure_indexes():
     await db.mlim_fairness_probes.create_index([("run_at", -1)])
     await db.refresh_tokens.create_index("jti", unique=True)
     await db.refresh_tokens.create_index("expires_at", expireAfterSeconds=0)
-    await db.sessions.create_index("created_at", expireAfterSeconds=60 * 60 * 24 * 90)
+    await _migrate_session_expiry()
+    await db.sessions.create_index("created_at_utc", expireAfterSeconds=60 * 60 * 24 * 90)
+
+
+async def _migrate_session_expiry():
+    try:
+        await db.sessions.drop_index("created_at_1")
+    except Exception:
+        pass
+    try:
+        await db.sessions.update_many(
+            {"created_at_utc": {"$exists": False}, "created_at": {"$type": "string"}},
+            [
+                {
+                    "$set": {
+                        "created_at_utc": {
+                            "$dateFromString": {"dateString": "$created_at", "onError": None, "onNull": None}
+                        }
+                    }
+                }
+            ],
+        )
+    except Exception as e:
+        logger.warning(f"Session expiry backfill skipped: {e}")
 
 
 async def close_db():
