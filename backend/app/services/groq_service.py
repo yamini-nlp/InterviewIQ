@@ -46,7 +46,7 @@ async def call_groq(
                 ),
                 timeout=30.0,
             )
-            return response.choices[0].message.content
+            return response.choices[0].message.content or ""
         except asyncio.TimeoutError:
             last_error = Exception(
                 f"Groq call timed out after 30s on attempt {attempt + 1}"
@@ -167,13 +167,13 @@ async def stream_groq(
 
 
 async def transcribe_audio(
-    audio_bytes: bytes, filename: str = "audio.webm"
+    audio_bytes: bytes, filename: str = "audio.webm", content_type: str = "audio/webm"
 ) -> str:
     client = get_groq_client()
     try:
         transcription = await asyncio.wait_for(
             client.audio.transcriptions.create(
-                file=(filename, audio_bytes, "audio/webm"),
+                file=(filename, audio_bytes, content_type),
                 model="whisper-large-v3",
                 language="en",
             ),
