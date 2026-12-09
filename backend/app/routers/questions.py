@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/questions", tags=["questions"])
 
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
+
 
 @router.post("/generate")
 async def generate(request: GenerateQuestionsRequest, current_user: dict = Depends(get_current_user)):
@@ -28,6 +30,7 @@ async def generate(request: GenerateQuestionsRequest, current_user: dict = Depen
         )
         session_id = str(uuid.uuid4())
         requested_mode = request.mode if request.mode in (SessionMode.practice.value, SessionMode.simulation.value) else SessionMode.practice.value
+        created_at = datetime.now(timezone.utc)
         session_data = {
             "id": session_id,
             "user_id": current_user["id"],
@@ -39,7 +42,8 @@ async def generate(request: GenerateQuestionsRequest, current_user: dict = Depen
             "answers": [],
             "feedbacks": [],
             "integrity_events": [],
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": created_at.isoformat(),
+            "created_at_utc": created_at,
             "completed_at": None,
             "overall_score": None,
         }
@@ -68,7 +72,12 @@ async def generate(request: GenerateQuestionsRequest, current_user: dict = Depen
 async def transcribe(audio: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     try:
         audio_bytes = await audio.read()
-        text = await transcribe_audio(audio_bytes, audio.filename or "audio.webm")
+        if not audio_bytes:
+            raise HTTPException(status_code=400, detail="Empty audio upload")
+        if len(audio_bytes) > MAX_AUDIO_BYTES:
+            raise HTTPException(status_code=413, detail="Audio file is too large")
+        content_type = (audio.content_type or "audio/webm").split(";")[0].strip() or "audio/webm"
+        text = await transcribe_audio(audio_bytes, audio.filename or "audio.webm", content_type)
         return {"transcript": text}
     except HTTPException:
         raise
