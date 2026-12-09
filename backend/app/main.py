@@ -7,7 +7,7 @@ import time
 import uuid
 import logging
 
-from app.database import connect_db, close_db
+from app.database import connect_db, close_db, start_reconnect_if_needed
 from app.core.redis_client import connect_redis, close_redis
 from app.core.logging_config import configure_logging, set_request_id, set_user_id
 from app.core.exceptions import register_exception_handlers
@@ -27,6 +27,7 @@ _APP_VERSION = "3.2.0"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await connect_db()
+    start_reconnect_if_needed()
     await connect_redis()
     yield
     await close_db()
@@ -125,4 +126,3 @@ async def health():
         "groq_configured": groq_configured,
         "uptime_seconds": round(uptime_seconds, 3),
     }
-    
