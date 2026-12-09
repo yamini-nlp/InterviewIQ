@@ -127,14 +127,11 @@ async def generate(session_id: str, current_user: dict = Depends(get_current_use
 
         if db is not None:
             try:
-                existing = await db.reports.find_one({"session_id": session_id, "user_id": current_user["id"]})
-                if existing:
-                    await db.reports.replace_one(
-                        {"session_id": session_id, "user_id": current_user["id"]},
-                        report.model_dump(),
-                    )
-                else:
-                    await db.reports.insert_one(report.model_dump())
+                await db.reports.replace_one(
+                    {"session_id": session_id, "user_id": current_user["id"]},
+                    report.model_dump(),
+                    upsert=True,
+                )
             except Exception as db_error:
                 metrics.record_mongo_error(operation="reports_save")
                 logger.error(
@@ -276,3 +273,4 @@ async def get_report(session_id: str, current_user: dict = Depends(get_current_u
         raise HTTPException(
             status_code=500, detail="An unexpected error occurred. Please try again later."
         )
+        
