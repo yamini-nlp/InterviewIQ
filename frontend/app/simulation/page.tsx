@@ -56,9 +56,13 @@ export default function Simulation() {
 
   useEffect(() => {
     const s = loadSession();
-    if (!s) { router.push("/setup"); return; }
+    if (!s || !Array.isArray(s.questions) || s.questions.length === 0) { router.push("/setup"); return; }
     setSession(s);
-  }, []);
+  }, [router]);
+
+  const handleFaceIssue = useCallback((issue: "no_face" | "multiple_faces") => {
+    if (started) cheating.recordEvent(issue);
+  }, [started, cheating]);
 
   const handleBegin = useCallback(() => {
     if (!session) return;
@@ -249,6 +253,7 @@ export default function Simulation() {
                 mlimAnalysis={mlim.latestAnalysis}
                 mlimAnalyzing={mlim.isAnalyzing}
                 onFaceData={setFaceData}
+                onFaceIssue={handleFaceIssue}
                 suspended={cheating.suspended}
                 streamRef={videoStreamRef}
               />
