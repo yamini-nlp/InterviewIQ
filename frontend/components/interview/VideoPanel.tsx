@@ -18,6 +18,7 @@ interface Props {
   mlimAnalysis?: MLIMAnalysis | null;
   mlimAnalyzing?: boolean;
   onFaceData?: (data: FaceDetectionData | null) => void;
+  onFaceIssue?: (issue: "no_face" | "multiple_faces") => void;
   suspended?: boolean;
   streamRef?: React.MutableRefObject<MediaStream | null>;
 }
@@ -30,8 +31,12 @@ const SMOOTHING_ALPHA = 0.18;
 const EMIT_INTERVAL_MS = 350;
 const DOMINANT_SWITCH_MARGIN = 0.12;
 const DOMINANT_SWITCH_STREAK = 3;
+const FACE_ISSUE_SUSTAIN_MS = 4000;
+const FACE_ISSUE_COOLDOWN_MS = 30000;
 
-export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyzing = false, onFaceData, suspended = false, streamRef }: Props) {
+type FaceIssue = "no_face" | "multiple_faces";
+
+export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyzing = false, onFaceData, onFaceIssue, suspended = false, streamRef }: Props) {
   const { videoRef, streamRef: internalStreamRef, active, error, startCamera, stopCamera } = useCamera();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animRef = useRef<number | null>(null);
@@ -40,6 +45,10 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const onFaceDataRef = useRef(onFaceData);
   useEffect(() => { onFaceDataRef.current = onFaceData; }, [onFaceData]);
+  const onFaceIssueRef = useRef(onFaceIssue);
+  useEffect(() => { onFaceIssueRef.current = onFaceIssue; }, [onFaceIssue]);
+  const faceIssueRef = useRef<{ type: FaceIssue | null; since: number }>({ type: null, since: 0 });
+  const lastIssueReportedRef = useRef<Record<FaceIssue, number>>({ no_face: -Infinity, multiple_faces: -Infinity });
 
   const smoothedRef = useRef<Record<string, number>>(
     EXPRESSION_KEYS.reduce((acc, k) => ({ ...acc, [k]: k === "neutral" ? 1 : 0 }), {} as Record<string, number>)
@@ -94,10 +103,27 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
+    faceIssueRef.current = { type: null, since: 0 };
 
     const detect = async () => {
       if (video.readyState < 2) { animRef.current = requestAnimationFrame(detect); return; }
-      const detection = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 })).withFaceExpressions();
+      const detections: any[] = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 })).withFaceExpressions();
+      const detection = detections.length > 0
+        ? detections.reduce((largest, d) => (d.detection.box.area > largest.detection.box.area ? d : largest))
+        : null;
+
+      const nowMs = performance.now();
+      const currentIssue: FaceIssue | null = detections.length === 0 ? "no_face" : detections.length > 1 ? "multiple_faces" : null;
+      if (currentIssue !== faceIssueRef.current.type) {
+        faceIssueRef.current = { type: currentIssue, since: nowMs };
+      } else if (
+        currentIssue &&
+        nowMs - faceIssueRef.current.since >= FACE_ISSUE_SUSTAIN_MS &&
+        nowMs - lastIssueReportedRef.current[currentIssue] >= FACE_ISSUE_COOLDOWN_MS
+      ) {
+        lastIssueReportedRef.current[currentIssue] = nowMs;
+        onFaceIssueRef.current?.(currentIssue);
+      }
       const ctx = canvas.getContext("2d");
       if (!ctx) { animRef.current = requestAnimationFrame(detect); return; }
       canvas.width = video.videoWidth || canvas.offsetWidth;
