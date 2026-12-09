@@ -1,5 +1,6 @@
 from motor.motor_asyncio import AsyncIOMotorClient
 from app.config import settings
+import asyncio
 import certifi
 import logging
 
@@ -7,13 +8,22 @@ logger = logging.getLogger(__name__)
 
 client = None
 db = None
+_reconnect_task = None
+
+_PLAIN_LOCAL_HOSTS = {"localhost", "127.0.0.1", "mongo", "mongodb"}
 
 
 def _requires_tls(url: str) -> bool:
     lowered = url.lower()
+    if "tls=false" in lowered or "ssl=false" in lowered:
+        return False
     if lowered.startswith("mongodb+srv://"):
         return True
-    return "tls=true" in lowered or "ssl=true" in lowered
+    if "tls=true" in lowered or "ssl=true" in lowered:
+        return True
+    host_part = lowered.split("://", 1)[-1].split("@")[-1].split("/")[0].split("?")[0]
+    hosts = [h.split(":")[0] for h in host_part.split(",") if h]
+    return not all(h in _PLAIN_LOCAL_HOSTS for h in hosts)
 
 
 async def connect_db():
@@ -35,8 +45,23 @@ async def connect_db():
         logger.info("MongoDB connected and indexes ensured")
     except Exception as e:
         logger.error(f"MongoDB connection failed: {e}")
+        if client is not None:
+            client.close()
         client = None
         db = None
+
+
+async def _reconnect_loop():
+    while db is None:
+        await asyncio.sleep(15)
+        logger.info("Retrying MongoDB connection")
+        await connect_db()
+
+
+def start_reconnect_if_needed():
+    global _reconnect_task
+    if db is None and (_reconnect_task is None or _reconnect_task.done()):
+        _reconnect_task = asyncio.create_task(_reconnect_loop())
 
 
 async def _ensure_indexes():
@@ -82,6 +107,8 @@ async def _migrate_session_expiry():
 
 async def close_db():
     global client
+    if _reconnect_task is not None and not _reconnect_task.done():
+        _reconnect_task.cancel()
     if client:
         client.close()
         logger.info("MongoDB connection closed")
