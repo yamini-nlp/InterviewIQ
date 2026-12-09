@@ -7,6 +7,7 @@ from app.auth.dependencies import get_current_user
 from app.core import metrics
 from pydantic import BaseModel
 from typing import Optional
+from datetime import datetime, timezone
 import logging
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,18 @@ async def respond(request: SimulateRequest, current_user: dict = Depends(get_cur
             if session and session.get("user_id") != current_user["id"]:
                 raise HTTPException(status_code=403, detail="Access denied")
 
+        answer = Answer(
+            question_id=request.question_id or "sim",
+            text=request.answer_text,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+        )
+        if db is not None:
+            try:
+                await _upsert_answer(db, request.session_id, current_user["id"], answer.model_dump())
+            except Exception as db_error:
+                metrics.record_mongo_error(operation="sessions_update")
+                logger.warning(f"DB save skipped for session {request.session_id}: {db_error}")
+
         if request.clarification_prompt:
             prompt = f"""You are a professional interviewer. The candidate answered "{request.answer_text}" to the question "{request.question_text}".
 
@@ -74,16 +87,9 @@ Rephrase it naturally as a real interviewer would ask it. Return ONLY the rephra
             )
 
         response = await call_groq(prompt, max_tokens=120, temperature=0.5)
+        reply = (response or "").strip() or "Noted. Thank you for your response."
 
-        answer = Answer(question_id=request.question_id or "sim", text=request.answer_text)
-        if db is not None:
-            try:
-                await _upsert_answer(db, request.session_id, current_user["id"], answer.model_dump())
-            except Exception as db_error:
-                metrics.record_mongo_error(operation="sessions_update")
-                logger.warning(f"DB save skipped for session {request.session_id}: {db_error}")
-
-        return {"response": response.strip()}
+        return {"response": reply}
     except HTTPException:
         raise
     except Exception as e:
