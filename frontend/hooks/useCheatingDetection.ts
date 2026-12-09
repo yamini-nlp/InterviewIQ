@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useCallback } from "react";
+import { authorizedFetch } from "@/lib/mlim-api";
 
 export interface CheatingEvent {
   type: "tab_switch" | "copy_paste" | "window_blur" | "right_click" | "devtools_open" | "inactivity" | "multiple_faces" | "no_face" | "mic_muted";
@@ -138,15 +139,17 @@ export function useCheatingDetection(
     return () => { if (warningTimerRef.current) clearTimeout(warningTimerRef.current); };
   }, []);
 
-  const flushEvents = useCallback(async (sessionId: string, authToken: string) => {
+  const flushEvents = useCallback(async (sessionId: string, _authToken?: string) => {
     const toFlush = [...pendingEventsRef.current];
     if (toFlush.length === 0) return;
     pendingEventsRef.current = [];
+    const requeue = () => {
+      pendingEventsRef.current = [...toFlush, ...pendingEventsRef.current];
+    };
     try {
-      await fetch("/api/proxy/api/integrity/events", {
+      const res = await authorizedFetch("/api/proxy/api/integrity/events", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        credentials: "include",
         body: JSON.stringify({
           events: toFlush.map((e) => ({
             session_id: sessionId,
@@ -157,8 +160,9 @@ export function useCheatingDetection(
           })),
         }),
       });
+      if (!res.ok && (res.status >= 500 || res.status === 401)) requeue();
     } catch {
-      pendingEventsRef.current = [...toFlush, ...pendingEventsRef.current];
+      requeue();
     }
   }, []);
 
@@ -173,5 +177,5 @@ export function useCheatingDetection(
     integrity_score: Math.max(0, 100 - (events.length * 7)),
   }), [events]);
 
-  return { events, showWarning, warningMessage, suspended, getSummary, flushEvents };
+  return { events, showWarning, warningMessage, suspended, getSummary, flushEvents, recordEvent };
 }
