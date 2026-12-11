@@ -41,7 +41,6 @@ export default function Practice() {
   const [avatarText, setAvatarText] = useState("");
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [faceData, setFaceData] = useState<FaceDetectionData | null>(null);
-  const [skipped, setSkipped] = useState(false);
   const [started, setStarted] = useState(false);
 
   const micStreamRef = useRef<MediaStream | null>(null);
@@ -144,7 +143,6 @@ export default function Practice() {
       setAnswer("");
       setFeedback(null);
       setFeedbackError(null);
-      setSkipped(false);
       setTimerKey((k) => k + 1);
       setTimerActive(false);
       speak(next.text);
@@ -155,8 +153,8 @@ export default function Practice() {
   const handleSkip = useCallback(() => {
     if (feedback || loading || submittingRef.current || !session) return;
     setTimerActive(false);
-    setSkipped(true);
-  }, [feedback, loading, session]);
+    handleNext();
+  }, [feedback, loading, session, handleNext]);
 
   const handleTimeout = useCallback(() => {
     if (feedback || loading) return;
@@ -246,14 +244,7 @@ export default function Practice() {
               </div>
 
               <div className="overflow-y-auto">
-                {skipped ? (
-                  <div className="px-4 py-3 space-y-3">
-                    <p className="text-xs text-neutral-500">Question skipped — no feedback generated for this one.</p>
-                    <Button onClick={handleNext} className="w-full active:scale-95" size="sm">
-                      {isLast ? "View Report" : <>Next <ChevronRight size={13} /></>}
-                    </Button>
-                  </div>
-                ) : !showResult ? (
+                {!showResult ? (
                   <div className="px-4 py-2.5 space-y-2">
                     <div className="flex items-center justify-between">
                       <div className="flex gap-1.5">
