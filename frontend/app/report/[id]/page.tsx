@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { getReport, downloadReportPDF } from "@/lib/api";
+import { getReport, generateReport, downloadReportPDF } from "@/lib/api";
 import { Report } from "@/types";
 import { Card, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge, Progress } from "@/components/ui/Badge";
@@ -9,10 +9,9 @@ import { scoreColor } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/hooks/useToast";
 import { MLIMReportSection } from "@/components/mlim/MLIMReportSection";
-import { RadarChart, PolarGrid, PolarAngleAxis, Radar, ResponsiveContainer } from "recharts";
 import {
   Download, BookOpen, Target, TrendingUp, Loader2, ChevronDown, ChevronUp,
-  MessageCircle, PersonStanding, ShieldAlert, Gauge, Brain, Lightbulb,
+  MessageCircle, ShieldAlert, Gauge, Brain, Lightbulb,
 } from "lucide-react";
 
 const SENTIMENT_VARIANT: Record<string, "success" | "warning" | "error" | "default"> = {
@@ -32,6 +31,7 @@ export default function ReportPage() {
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
 
   useEffect(() => {
@@ -39,6 +39,21 @@ export default function ReportPage() {
       .then((r) => { setReport(r); setLoading(false); })
       .catch(() => setLoading(false));
   }, [id]);
+
+  const regenerate = async () => {
+    setGenerating(true);
+    try {
+      setReport(await generateReport(id as string));
+    } catch (err) {
+      toast({
+        title: "Could not generate report",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const exportPDF = async () => {
     setExporting(true);
@@ -69,17 +84,19 @@ export default function ReportPage() {
     </div>
   );
   if (!report) return (
-    <div className="min-h-screen bg-neutral-50 flex items-center justify-center text-neutral-500">
-      Report not found
+    <div className="min-h-screen bg-neutral-50 flex flex-col items-center justify-center gap-4 text-neutral-500">
+      <p>No report is available for this session yet.</p>
+      <div className="flex gap-2">
+        <Button onClick={regenerate} disabled={generating}>
+          {generating && <Loader2 size={14} className="animate-spin" />}
+          {generating ? "Generating..." : "Generate Report"}
+        </Button>
+        <Button variant="outline" onClick={() => window.location.reload()} disabled={generating}>
+          Retry Loading
+        </Button>
+      </div>
     </div>
   );
-
-  const radarData = [
-    { subject: "Technical", value: report.category_scores.technical_knowledge * 10 },
-    { subject: "Communication", value: report.category_scores.communication * 10 },
-    { subject: "Clarity", value: report.category_scores.clarity * 10 },
-    { subject: "Confidence", value: report.category_scores.confidence * 10 },
-  ];
 
   const integrity = report.integrity_summary;
 
@@ -91,10 +108,18 @@ export default function ReportPage() {
             <h1 className="font-display text-3xl font-bold">Interview Report</h1>
             <p className="text-neutral-500 mt-1">{report.completed_questions} of {report.total_questions} questions completed</p>
           </div>
-          <Button onClick={exportPDF} variant="outline" disabled={exporting}>
-            {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-            {exporting ? "Preparing PDF..." : "Export PDF"}
-          </Button>
+          <div className="flex gap-2">
+            {(report.not_scored_questions ?? 0) > 0 && (
+              <Button onClick={regenerate} disabled={generating}>
+                {generating && <Loader2 size={14} className="animate-spin" />}
+                {generating ? "Scoring..." : "Retry Scoring"}
+              </Button>
+            )}
+            <Button onClick={exportPDF} variant="outline" disabled={exporting}>
+              {exporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              {exporting ? "Preparing PDF..." : "Export PDF"}
+            </Button>
+          </div>
         </div>
 
         <div id="report-content" className="space-y-6">
@@ -102,7 +127,7 @@ export default function ReportPage() {
             <Card className="md:col-span-2 flex flex-col items-center justify-center text-center py-8">
               <p className="text-neutral-500 text-sm mb-2">Overall Score</p>
               <p className={`font-display text-7xl font-bold ${scoreColor(report.overall_score)}`}>
-                {report.overall_score}
+                {report.overall_score ?? "—"}
               </p>
               <p className="text-neutral-500 text-sm mt-1">out of 10</p>
               {report.hiring_recommendation && (
@@ -112,38 +137,41 @@ export default function ReportPage() {
                 } text={report.hiring_recommendation} />
               )}
             </Card>
-            <Card className="md:col-span-2">
-              <ResponsiveContainer width="100%" height={180}>
-                <RadarChart data={radarData}>
-                  <PolarGrid stroke="rgba(128,128,128,0.2)" />
-                  <PolarAngleAxis dataKey="subject" tick={{ fontSize: 11, fill: "#6b7280" }} />
-                  <Radar dataKey="value" stroke="#6c63ff" fill="#6c63ff" fillOpacity={0.2} />
-                </RadarChart>
-              </ResponsiveContainer>
+            <Card className="md:col-span-2 flex flex-col justify-center gap-2 text-sm text-neutral-600">
+              <p className="font-medium text-neutral-800">Coverage</p>
+              <p>Scored: {report.scored_questions ?? report.completed_questions} of {report.total_questions}</p>
+              <p>Skipped (counted as 0): {report.skipped_questions ?? 0}</p>
+              <p>Not scored (left out of the score): {report.not_scored_questions ?? 0}</p>
             </Card>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {Object.entries(report.category_scores).map(([key, val]) => (
-              <Card key={key} className="flex items-center gap-4 py-4">
-                <div className="flex-1">
-                  <p className="text-sm capitalize text-neutral-500 mb-1.5">{key.replace(/_/g, " ")}</p>
-                  <Progress value={val as number} />
-                </div>
-                <span className={`font-display font-bold text-lg ${scoreColor(val as number)}`}>
-                  {(val as number).toFixed(1)}
-                </span>
-              </Card>
-            ))}
+            {(["technical_knowledge", "communication"] as const).map((key) => {
+              const val = report.category_scores[key];
+              return (
+                <Card key={key} className="flex items-center gap-4 py-4">
+                  <div className="flex-1">
+                    <p className="text-sm capitalize text-neutral-500 mb-1.5">{key.replace(/_/g, " ")}</p>
+                    <Progress value={val ?? 0} />
+                  </div>
+                  <span className={`font-display font-bold text-lg ${scoreColor(val)}`}>
+                    {val === null ? "Not assessed" : val.toFixed(1)}
+                  </span>
+                </Card>
+              );
+            })}
           </div>
 
           {integrity && (
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-accent">
-                  <ShieldAlert size={14} /> Integrity & Session Behavior
+                  <ShieldAlert size={14} /> Integrity & Session Behavior (advisory)
                 </CardTitle>
               </CardHeader>
+              <p className="text-xs text-neutral-500 mb-3">
+                Reported by your browser. These signals can be incomplete or altered and do not prove cheating.
+              </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div className="bg-neutral-100 rounded-xl p-3 text-center">
                   <p className="text-[10px] text-neutral-500 uppercase tracking-wider mb-1">Integrity Score</p>
@@ -238,7 +266,7 @@ export default function ReportPage() {
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-accent">
@@ -249,20 +277,6 @@ export default function ReportPage() {
                 {report.communication_improvement.map((c, i) => (
                   <li key={i} className="text-sm text-neutral-600 flex gap-2">
                     <span className="text-accent mt-0.5">•</span>{c}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-accent">
-                  <PersonStanding size={14} /> How to Improve Body Language
-                </CardTitle>
-              </CardHeader>
-              <ul className="space-y-2">
-                {report.body_language_improvement.map((b, i) => (
-                  <li key={i} className="text-sm text-neutral-600 flex gap-2">
-                    <span className="text-accent mt-0.5">•</span>{b}
                   </li>
                 ))}
               </ul>
@@ -298,7 +312,7 @@ export default function ReportPage() {
                         <Badge text={q.category} type="category" />
                         <Badge text={q.difficulty} type="difficulty" />
                         <span className={`font-bold text-sm min-w-[40px] text-right ${scoreColor(q.score)}`}>
-                          {q.score}/10
+                          {q.score === null ? "Not scored" : `${q.score}/10`}
                         </span>
                         {expandedIndex === i
                           ? <ChevronUp size={14} className="text-neutral-500" />
