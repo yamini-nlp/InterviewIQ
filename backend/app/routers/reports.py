@@ -1,10 +1,16 @@
 from fastapi import APIRouter, HTTPException, Depends, Response
 from app.services.report_service import generate_report
-from app.services.evaluation_service import evaluate_answer
+from app.services.evaluation_service import (
+    evaluate_answer,
+    is_skipped_answer,
+    skipped_feedback,
+    unscored_feedback,
+)
 from app.services.pdf_service import build_report_pdf
 from app.database import get_db
-from app.models.session import Session, Feedback, Answer
+from app.models.session import Session
 from app.auth.dependencies import get_current_user
+from app.core.llm_guard import llm_limit
 from app.core import metrics
 from datetime import datetime, timezone
 import logging
@@ -14,15 +20,17 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 CHEATING_EVENT_TYPES = {
-    "copy_paste", "window_blur", "right_click", "devtools_open",
+    "tab_switch", "copy_paste", "window_blur", "right_click", "devtools_open",
     "multiple_faces", "no_face", "mic_muted", "inactivity",
 }
 
 
 @router.post("/generate/{session_id}")
-async def generate(session_id: str, current_user: dict = Depends(get_current_user)):
+async def generate(session_id: str, current_user: dict = Depends(llm_limit("report", 5))):
     try:
         db = get_db()
+        if db is None:
+            raise HTTPException(status_code=503, detail="Database unavailable")
         data = None
 
         if db is not None:
@@ -33,49 +41,38 @@ async def generate(session_id: str, current_user: dict = Depends(get_current_use
             except Exception as db_err:
                 metrics.record_mongo_error(operation="sessions_find_one")
                 logger.warning(f"DB read failed for session {session_id}: {db_err}")
+                raise HTTPException(status_code=503, detail="Database error")
 
         if not data:
             raise HTTPException(status_code=404, detail="Session not found")
 
         session = Session(**data)
 
-        existing_feedback_qids = {f.question_id for f in session.feedbacks}
+        feedback_by_qid = {f.question_id: f for f in session.feedbacks}
         answer_by_qid = {a.question_id: a for a in session.answers}
-        questions_needing_feedback = [
-            q for q in session.questions
-            if q.id in answer_by_qid and q.id not in existing_feedback_qids
-        ]
 
-        if questions_needing_feedback:
-            new_feedbacks = []
-            for q in questions_needing_feedback:
-                answer = answer_by_qid[q.id]
-                try:
-                    fb = await evaluate_answer(
-                        question_id=q.id,
-                        question_text=q.text,
-                        category=str(q.category.value),
-                        difficulty=str(q.difficulty.value),
-                        answer_text=answer.text,
-                        job_role=session.job_role,
-                    )
-                    new_feedbacks.append(fb)
-                except Exception as eval_err:
-                    logger.warning(f"Eval error for question {q.id} in session {session_id}: {eval_err}")
-                    new_feedbacks.append(Feedback(
-                        question_id=q.id,
-                        correctness="Partially Correct",
-                        score=5,
-                        strengths=["Answer provided"],
-                        weaknesses=["Could not evaluate"],
-                        ideal_answer="",
-                        suggestions=[],
-                        sentiment="neutral",
-                        intent="",
-                        answer_tips=[],
-                    ))
+        for q in session.questions:
+            answer = answer_by_qid.get(q.id)
+            existing = feedback_by_qid.get(q.id)
+            if answer is None or (existing is not None and existing.score is not None):
+                continue
+            if is_skipped_answer(answer.text):
+                feedback_by_qid[q.id] = skipped_feedback(q.id)
+                continue
+            try:
+                feedback_by_qid[q.id] = await evaluate_answer(
+                    question_id=q.id,
+                    question_text=q.text,
+                    category=str(q.category.value),
+                    difficulty=str(q.difficulty.value),
+                    answer_text=answer.text,
+                    job_role=session.job_role,
+                )
+            except Exception as eval_err:
+                logger.warning(f"Eval error for question {q.id} in session {session_id}: {eval_err}")
+                feedback_by_qid[q.id] = unscored_feedback(q.id)
 
-            session.feedbacks = session.feedbacks + new_feedbacks
+        session.feedbacks = list(feedback_by_qid.values())
 
         integrity_events = data.get("integrity_events", [])
         tab_switches = sum(1 for e in integrity_events if e.get("event_type") == "tab_switch")
@@ -123,6 +120,7 @@ async def generate(session_id: str, current_user: dict = Depends(get_current_use
             "copy_pastes": copy_pastes,
             "cheating_detection_count": cheating_detection_count,
             "total_violations": total_events,
+            "advisory": True,
         }
 
         if db is not None:
@@ -273,4 +271,3 @@ async def get_report(session_id: str, current_user: dict = Depends(get_current_u
         raise HTTPException(
             status_code=500, detail="An unexpected error occurred. Please try again later."
         )
-        
