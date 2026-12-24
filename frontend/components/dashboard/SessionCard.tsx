@@ -26,10 +26,19 @@ export function SessionCard({ session }: { session: Session }) {
           <span className="text-xs text-neutral-500">overall score</span>
         </div>
       )}
-      {session.completed_at && (
+      {session.completed_at ? (
         <Link href={`/report/${session.id}`}>
           <Button variant="outline" size="sm" className="w-full">View Report</Button>
         </Link>
+      ) : (
+        <div className="flex gap-2">
+          <Link href={`/${session.mode}?session=${session.id}`} className="flex-1">
+            <Button variant="outline" size="sm" className="w-full">Resume</Button>
+          </Link>
+          <Link href={`/report/${session.id}`} className="flex-1">
+            <Button variant="ghost" size="sm" className="w-full">Generate Report</Button>
+          </Link>
+        </div>
       )}
       <Link href={`/dashboard/mlim?session=${session.id}`}>
         <Button variant="ghost" size="sm" className="w-full mt-2">
