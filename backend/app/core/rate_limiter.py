@@ -6,11 +6,12 @@ from app.core.redis_client import get_redis
 logger = logging.getLogger(__name__)
 
 _memory_attempts: dict[str, list[float]] = {}
+_memory_windows: dict[str, int] = {}
 _last_sweep: float = time.time()
 _SWEEP_INTERVAL_SECONDS = 300
 
 
-def _sweep_memory_attempts(window_seconds: int) -> None:
+def _sweep_memory_attempts() -> None:
     global _last_sweep
     now = time.time()
     if now - _last_sweep < _SWEEP_INTERVAL_SECONDS:
@@ -18,10 +19,11 @@ def _sweep_memory_attempts(window_seconds: int) -> None:
     _last_sweep = now
     stale_keys = [
         k for k, attempts in _memory_attempts.items()
-        if not any(now - t < window_seconds for t in attempts)
+        if not any(now - t < _memory_windows.get(k, 0) for t in attempts)
     ]
     for k in stale_keys:
         _memory_attempts.pop(k, None)
+        _memory_windows.pop(k, None)
 
 
 async def check_rate_limit(
@@ -51,7 +53,8 @@ async def check_rate_limit(
         except Exception as e:
             logger.warning(f"Redis rate limit check failed, degrading to in-memory enforcement: {e}")
 
-    _sweep_memory_attempts(window_seconds)
+    _sweep_memory_attempts()
+    _memory_windows[key] = window_seconds
     now = time.time()
     attempts = [t for t in _memory_attempts.get(key, []) if now - t < window_seconds]
     if len(attempts) >= limit:
