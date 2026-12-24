@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException, Depends, Query
 from fastapi.responses import StreamingResponse
 from app.auth.dependencies import get_current_user
+from app.core.llm_guard import llm_limit
+from app.core.session_access import require_owned_session
 from app.database import get_db
 from app.services.groq_service import stream_groq
 from app.prompts.simulator import build_simulator_prompt
@@ -100,14 +102,28 @@ async def _event_generator(
         yield f"data: {json.dumps({'type': 'error', 'message': 'Internal server error'})}\n\n"
 
 
+@router.get("/{session_id}")
+async def get_session_state(session_id: str, current_user: dict = Depends(get_current_user)):
+    session = await require_owned_session(get_db(), session_id, current_user["id"])
+    return {
+        "session_id": session["id"],
+        "mode": session.get("mode", "practice"),
+        "job_role": session.get("job_role", ""),
+        "job_description": session.get("job_description", ""),
+        "questions": session.get("questions", []),
+        "answered_question_ids": [a["question_id"] for a in session.get("answers", [])],
+        "completed": bool(session.get("completed_at")),
+    }
+
+
 @router.get("/{session_id}/stream")
 async def stream_session(
     session_id: str,
     question_index: int = Query(default=0, ge=0),
-    interviewer_style: str = Query(default="professional"),
-    mlim_modifier: str = Query(default=""),
-    clarification_prompt: str = Query(default=""),
-    current_user: dict = Depends(get_current_user),
+    interviewer_style: str = Query(default="professional", max_length=50),
+    mlim_modifier: str = Query(default="", max_length=500),
+    clarification_prompt: str = Query(default="", max_length=500),
+    current_user: dict = Depends(llm_limit("stream", 20)),
 ):
     return StreamingResponse(
         _event_generator(
