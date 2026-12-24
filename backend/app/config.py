@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     mlim_clarification_entropy_threshold: float = 1.5
     mlim_context_horizon_k: int = 5
     metrics_enabled: bool = True
+    llm_daily_quota: int = 200
+    proxy_shared_secret: str = ""
+    backend_proxy_hops: int = 0
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=False, extra="ignore")
 
