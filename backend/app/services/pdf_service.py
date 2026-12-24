@@ -191,7 +191,7 @@ class HeaderBanner(Flowable):
         c.circle(cx, cy, r, stroke=0, fill=1)
         c.setFillColor(HexColor(ACCENT_DARK))
         c.setFont("Helvetica-Bold", 15)
-        c.drawCentredString(cx, cy - 3, f"{self.overall_score}")
+        c.drawCentredString(cx, cy - 3, "N/A" if self.overall_score is None else f"{self.overall_score}")
         c.setFont("Helvetica", 6.2)
         c.drawCentredString(cx, cy - 11, "OUT OF 10")
 
@@ -237,7 +237,7 @@ def panel(content, bg=PANEL, border=None):
 
 def bullet_block(items, styles, empty_text="Nothing notable identified."):
     if not items:
-        return Paragraph(esc(empty_text), styles["muted"])
+        return [Paragraph(esc(empty_text), styles["muted"])]
     rows = []
     for it in items:
         rows.append(Paragraph(f'<font color="{ACCENT_DARK}"><b>&bull;</b></font>&nbsp;&nbsp;{esc(it)}', styles["bullet"]))
@@ -293,11 +293,18 @@ def category_score_table(category_scores, styles):
     labels = {
         "technical_knowledge": "Technical Knowledge",
         "communication": "Communication",
-        "clarity": "Clarity",
-        "confidence": "Confidence",
     }
     for key, label in labels.items():
-        val = float(category_scores.get(key, 0))
+        raw = category_scores.get(key)
+        if raw is None:
+            rows.append([
+                Paragraph(esc(label), styles["body"]),
+                Paragraph("", styles["muted"]),
+                Paragraph("-", styles["body"]),
+                Paragraph("Not assessed", styles["muted"]),
+            ])
+            continue
+        val = float(raw)
         rating, color = score_rating(val)
         bar_width = 46
         filled = max(0, min(bar_width, int(bar_width * val / 10)))
@@ -358,13 +365,14 @@ def question_block(idx, q, styles):
     corr_bg, corr_fg = chip_lookup(CORRECTNESS_COLORS, correctness)
     sent_bg, sent_fg = chip_lookup(SENTIMENT_COLORS, str(sentiment).lower())
 
-    _, score_color = score_rating(score)
+    _, score_color = score_rating(score or 0)
+    score_label = "Not scored" if score is None else f"{score}/10"
 
     header_row = Table([[
         Paragraph(f"Q{idx}", ParagraphStyle("qn", fontName="Helvetica-Bold", fontSize=9,
                                              textColor=HexColor(ACCENT_DARK))),
         chip_row([(category, cat_bg, cat_fg), (difficulty, diff_bg, diff_fg)]),
-        Paragraph(f'<font color="{score_color}"><b>{score}/10</b></font>', styles["body"]),
+        Paragraph(f'<font color="{score_color}"><b>{score_label}</b></font>', styles["body"]),
     ]], colWidths=[10 * mm, CONTENT_W - 10 * mm - 22 * mm, 22 * mm])
     header_row.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -556,7 +564,7 @@ def build_data_export_pdf(export: dict) -> bytes:
             rows.append([
                 r.get("job_role", "") or "-",
                 (r.get("mode", "") or "-").title(),
-                f'{r.get("overall_score", 0)}/10',
+                f'{r.get("overall_score")}/10' if r.get("overall_score") is not None else "-",
                 r.get("hiring_recommendation") or "-",
             ])
         story.append(_list_table(
@@ -627,7 +635,7 @@ def build_report_pdf(report: dict) -> bytes:
 
     story = []
 
-    overall = report.get("overall_score", 0)
+    overall = report.get("overall_score")
     job_role = report.get("job_role") or "Candidate"
     mode = report.get("mode") or "practice"
     generated_on = datetime.now(timezone.utc).strftime("%b %d, %Y %H:%M UTC")
@@ -636,7 +644,9 @@ def build_report_pdf(report: dict) -> bytes:
     story.append(Spacer(1, 10))
 
     story.append(Paragraph(
-        f"Completed {report.get('completed_questions', 0)} of {report.get('total_questions', 0)} questions",
+        f"Answered {report.get('completed_questions', 0)} of {report.get('total_questions', 0)} questions. "
+        f"Skipped (counted as 0): {report.get('skipped_questions', 0)}. "
+        f"Not scored: {report.get('not_scored_questions', 0)}.",
         styles["muted"],
     ))
     story.append(Spacer(1, 8))
@@ -649,7 +659,7 @@ def build_report_pdf(report: dict) -> bytes:
     story.append(hiring_chip(report.get("hiring_recommendation")))
     story.append(Spacer(1, 14))
 
-    story.extend(section_title("Integrity & Session Behavior", styles))
+    story.extend(section_title("Integrity & Session Behavior (advisory, browser-reported)", styles))
     story.append(integrity_table(report.get("integrity_summary", {}), styles))
     story.append(Spacer(1, 14))
 
@@ -670,11 +680,6 @@ def build_report_pdf(report: dict) -> bytes:
     story.extend(section_title("How to Improve Communication Skills", styles))
     story.extend(bullet_block(report.get("communication_improvement", []), styles,
                                "No specific communication feedback generated."))
-    story.append(Spacer(1, 12))
-
-    story.extend(section_title("How to Improve Body Language", styles))
-    story.extend(bullet_block(report.get("body_language_improvement", []), styles,
-                               "No specific body language feedback generated."))
     story.append(Spacer(1, 12))
 
     story.extend(section_title("Honest, Brutal Assessment", styles))
