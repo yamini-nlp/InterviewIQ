@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, status, Request, Response, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.database import get_db
 from app.auth.service import (
     hash_password,
@@ -15,6 +15,8 @@ from app.config import settings
 from datetime import datetime, timezone, timedelta
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
+import hmac
+import ipaddress
 import logging
 import uuid
 import re
@@ -91,25 +93,39 @@ def _parse_locked_until(locked_until) -> "datetime | None":
     return dt
 
 
+def _valid_ip(value: str) -> "str | None":
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
 def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    real_ip = request.headers.get("x-real-ip")
-    if real_ip:
-        return real_ip.strip()
+    secret = settings.proxy_shared_secret
+    supplied = request.headers.get("x-proxy-secret", "")
+    if secret and hmac.compare_digest(supplied.encode(), secret.encode()):
+        client_ip = _valid_ip(request.headers.get("x-client-ip", ""))
+        if client_ip:
+            return client_ip
+    hops = settings.backend_proxy_hops
+    if hops > 0:
+        chain = [p for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+        if len(chain) >= hops:
+            client_ip = _valid_ip(chain[-hops])
+            if client_ip:
+                return client_ip
     return request.client.host if request.client else "unknown"
 
 
 class RegisterRequest(BaseModel):
-    email: str
-    password: str
-    name: str
+    email: str = Field(..., max_length=MAX_EMAIL_LENGTH)
+    password: str = Field(..., max_length=128)
+    name: str = Field(..., max_length=200)
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(..., max_length=MAX_EMAIL_LENGTH)
+    password: str = Field(..., max_length=128)
 
 
 @router.post("/register", status_code=201)
