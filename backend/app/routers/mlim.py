@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from fastapi.encoders import jsonable_encoder
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.models.mlim import (
     MLIMAnalyzeRequest, MLIMAnalysis, MLIMSessionSummary,
     GoalState, InteractionEntry, MIComparisonResult,
@@ -14,9 +14,11 @@ from app.services.mlim.escalation import evaluate_escalation
 from app.services.mlim.fairness import run_fairness_probe
 from app.services.privacy_service import add_laplace_noise
 from app.auth.dependencies import get_current_user, require_admin
+from app.core.llm_guard import llm_limit
+from app.core.session_access import require_owned_session, require_question
 from app.database import get_db
 from app.core import metrics
-from typing import Dict, List, Optional, Tuple
+from typing import Annotated, Dict, List, Optional, Tuple
 from collections import defaultdict
 import datetime
 import json
@@ -31,7 +33,9 @@ MAX_FAIRNESS_PROBE_UTTERANCES = 20
 
 
 class FairnessProbeRequest(BaseModel):
-    utterances: List[str]
+    utterances: List[Annotated[str, Field(max_length=2000)]] = Field(
+        ..., max_length=MAX_FAIRNESS_PROBE_UTTERANCES
+    )
 
 
 def _parse_mlim_analyses(raw_analyses: List[dict]) -> List[MLIMAnalysis]:
@@ -49,17 +53,14 @@ def _sse_event(payload: dict) -> str:
 
 
 async def _load_session_context(
-    db, session_id: str, current_user: dict
-) -> Tuple[Optional[dict], List[Dict[str, float]]]:
-    session = None
-    belief_history: List[Dict[str, float]] = []
-    if db is not None:
-        session = await db.sessions.find_one({"id": session_id})
-        if session and session.get("user_id") != current_user["id"]:
-            raise HTTPException(status_code=403, detail="Access denied")
-        if session:
-            belief_history = session.get("goal_belief_history", []) or []
-    return session, belief_history
+    db, request: MLIMAnalyzeRequest, current_user: dict
+) -> Tuple[MLIMAnalyzeRequest, dict, List[Dict[str, float]]]:
+    session = await require_owned_session(db, request.session_id, current_user["id"])
+    question = require_question(session, request.question_id)
+    request = request.model_copy(
+        update={"question_text": question["text"], "job_role": session.get("job_role", "")}
+    )
+    return request, session, session.get("goal_belief_history", []) or []
 
 
 async def _persist_mlim_analysis(
@@ -250,10 +251,10 @@ async def _run_ifl_safe(**kwargs) -> IFLOutput:
 
 
 @router.post("/analyze")
-async def analyze(request: MLIMAnalyzeRequest, current_user: dict = Depends(get_current_user)):
+async def analyze(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_limit("mlim", 20))):
     try:
         db = get_db()
-        session, belief_history = await _load_session_context(db, request.session_id, current_user)
+        request, session, belief_history = await _load_session_context(db, request, current_user)
 
         asl = await _run_asl_safe(request.answer_text, request.face_snapshot, request.voice_features)
         pel = await _run_pel_safe(request.answer_text, request.context_utterances, asl)
@@ -311,9 +312,9 @@ async def analyze(request: MLIMAnalyzeRequest, current_user: dict = Depends(get_
 
 
 @router.post("/analyze/stream")
-async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depends(get_current_user)):
+async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_limit("mlim", 20))):
     db = get_db()
-    session, belief_history = await _load_session_context(db, request.session_id, current_user)
+    request, session, belief_history = await _load_session_context(db, request, current_user)
 
     async def event_generator():
         try:
@@ -607,7 +608,9 @@ async def explain_analysis(analysis_id: str, current_user: dict = Depends(get_cu
 
 @router.post("/fairness/probe")
 async def fairness_probe(
-    request: FairnessProbeRequest, current_user: dict = Depends(require_admin)
+    request: FairnessProbeRequest,
+    current_user: dict = Depends(require_admin),
+    _quota: dict = Depends(llm_limit("fairness", 2)),
 ):
     try:
         if len(request.utterances) == 0:
