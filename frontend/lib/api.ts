@@ -152,6 +152,20 @@ export async function getReport(session_id: string) {
   return apiFetch<any>(`/api/reports/${session_id}`);
 }
 
+export interface SessionState {
+  session_id: string;
+  mode: "practice" | "simulation";
+  job_role: string;
+  job_description: string;
+  questions: any[];
+  answered_question_ids: string[];
+  completed: boolean;
+}
+
+export async function getSessionState(session_id: string) {
+  return apiFetch<SessionState>(`/api/sessions/${encodeURIComponent(session_id)}`);
+}
+
 export async function getSessions() {
   return apiFetch<{ sessions: any[] }>("/api/reports/sessions/all");
 }
