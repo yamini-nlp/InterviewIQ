@@ -39,7 +39,7 @@ class Answer(BaseModel):
 class Feedback(BaseModel):
     question_id: str
     correctness: str
-    score: int
+    score: Optional[int] = None
     strengths: List[str] = []
     weaknesses: List[str] = []
     ideal_answer: str = ""
