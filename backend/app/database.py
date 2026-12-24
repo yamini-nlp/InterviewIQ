@@ -64,23 +64,30 @@ def start_reconnect_if_needed():
         _reconnect_task = asyncio.create_task(_reconnect_loop())
 
 
+async def _create_index(collection, keys, **options):
+    try:
+        await collection.create_index(keys, **options)
+    except Exception as e:
+        logger.error(f"Index creation failed on {collection.name} for {keys}: {e}")
+
+
 async def _ensure_indexes():
-    await db.users.create_index("email", unique=True)
-    await db.users.create_index("id", unique=True)
-    await db.sessions.create_index([("user_id", 1), ("created_at", -1)])
-    await db.sessions.create_index("id", unique=True)
-    await db.reports.create_index([("session_id", 1), ("user_id", 1)], unique=True)
-    await db.mlim_analyses.create_index([("session_id", 1), ("user_id", 1)])
-    await db.mlim_analyses.create_index("timestamp")
-    await db.integrity_events.create_index([("session_id", 1), ("user_id", 1)])
-    await db.mlim_escalations.create_index([("user_id", 1), ("status", 1)])
-    await db.mlim_escalations.create_index([("session_id", 1)])
-    await db.mlim_escalations.create_index("created_at")
-    await db.mlim_fairness_probes.create_index([("run_at", -1)])
-    await db.refresh_tokens.create_index("jti", unique=True)
-    await db.refresh_tokens.create_index("expires_at", expireAfterSeconds=0)
+    await _create_index(db.users, "email", unique=True)
+    await _create_index(db.users, "id", unique=True)
+    await _create_index(db.sessions, [("user_id", 1), ("created_at", -1)])
+    await _create_index(db.sessions, "id", unique=True)
+    await _create_index(db.reports, [("session_id", 1), ("user_id", 1)], unique=True)
+    await _create_index(db.mlim_analyses, [("session_id", 1), ("user_id", 1)])
+    await _create_index(db.mlim_analyses, "timestamp")
+    await _create_index(db.integrity_events, [("session_id", 1), ("user_id", 1)])
+    await _create_index(db.mlim_escalations, [("user_id", 1), ("status", 1)])
+    await _create_index(db.mlim_escalations, [("session_id", 1)])
+    await _create_index(db.mlim_escalations, "created_at")
+    await _create_index(db.mlim_fairness_probes, [("run_at", -1)])
+    await _create_index(db.refresh_tokens, "jti", unique=True)
+    await _create_index(db.refresh_tokens, "expires_at", expireAfterSeconds=0)
     await _migrate_session_expiry()
-    await db.sessions.create_index("created_at_utc", expireAfterSeconds=60 * 60 * 24 * 90)
+    await _create_index(db.sessions, "created_at_utc", expireAfterSeconds=60 * 60 * 24 * 90)
 
 
 async def _migrate_session_expiry():
