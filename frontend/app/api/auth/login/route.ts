@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clientIpHeaders } from "@/lib/proxy-headers";
 
 export async function POST(request: NextRequest) {
   const backendUrl = process.env.NEXT_PUBLIC_API_URL;
@@ -14,7 +15,7 @@ export async function POST(request: NextRequest) {
   try {
     backendRes = await fetch(`${backendUrl}/api/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...clientIpHeaders(request) },
       body,
     });
   } catch {
