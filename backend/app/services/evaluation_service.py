@@ -2,6 +2,7 @@ from app.services.groq_service import call_groq_json
 from app.prompts.evaluator import build_evaluation_prompt
 from app.models.session import Feedback
 import re
+from typing import Optional
 
 VALID_SENTIMENTS = {
     "confident", "calm", "stressed", "anxious", "uncertain", "evasive", "cheated", "neutral"
@@ -9,18 +10,34 @@ VALID_SENTIMENTS = {
 
 VALID_CORRECTNESS = {"Correct", "Partially Correct", "Incorrect"}
 
+SKIPPED_ANSWERS = {"", "(no answer provided)", "(question skipped)"}
+
 _LEADING_NUMBER_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)")
 
 
-def _coerce_score(raw) -> int:
+def _coerce_score(raw) -> Optional[int]:
     try:
         value = float(raw)
     except (TypeError, ValueError):
         match = _LEADING_NUMBER_RE.match(str(raw)) if raw is not None else None
-        value = float(match.group(1)) if match else 5.0
+        if not match:
+            return None
+        value = float(match.group(1))
     if value != value:
-        value = 5.0
+        return None
     return max(0, min(10, int(round(value))))
+
+
+def is_skipped_answer(answer_text: str) -> bool:
+    return answer_text.strip().lower() in SKIPPED_ANSWERS
+
+
+def skipped_feedback(question_id: str) -> Feedback:
+    return Feedback(question_id=question_id, correctness="Skipped", score=0, sentiment="")
+
+
+def unscored_feedback(question_id: str) -> Feedback:
+    return Feedback(question_id=question_id, correctness="Not Scored", score=None, sentiment="")
 
 
 def _coerce_list(raw) -> list:
@@ -51,10 +68,14 @@ async def evaluate_answer(question_id: str, question_text: str, category: str, d
     if correctness not in VALID_CORRECTNESS:
         correctness = "Partially Correct"
 
+    score = _coerce_score(data.get("score"))
+    if score is None:
+        raise ValueError("Evaluation returned no usable score")
+
     return Feedback(
         question_id=question_id,
         correctness=correctness,
-        score=_coerce_score(data.get("score", 5)),
+        score=score,
         strengths=_coerce_list(data.get("strengths")),
         weaknesses=_coerce_list(data.get("weaknesses")),
         ideal_answer=_coerce_text(data.get("ideal_answer", "")),
