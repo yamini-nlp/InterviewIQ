@@ -1,7 +1,9 @@
 "use client";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { loadSession, saveSession } from "@/lib/storage";
+import { saveSession } from "@/lib/storage";
+import { useResumableSession } from "@/hooks/useResumableSession";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { simulateRespond, generateReport } from "@/lib/api";
 import { Question } from "@/types";
 import { VideoPanel } from "@/components/interview/VideoPanel";
@@ -30,7 +32,7 @@ const ANSWER_TIME_LIMIT_SECONDS = 120;
 export default function Simulation() {
   const router = useRouter();
   const { toast } = useToast();
-  const [session, setSession] = useState<any>(null);
+  const { session, startIndex, error: sessionError, retry: retrySession } = useResumableSession("simulation");
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answer, setAnswer] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
@@ -52,13 +54,11 @@ export default function Simulation() {
   const videoStreamRef = useRef<MediaStream | null>(null);
   const submittingRef = useRef(false);
   const mlim = useMLIM();
-  const cheating = useCheatingDetection(true, audioStreamRef, videoStreamRef);
+  const cheating = useCheatingDetection(started, audioStreamRef, videoStreamRef, session?.session_id);
 
   useEffect(() => {
-    const s = loadSession();
-    if (!s || !Array.isArray(s.questions) || s.questions.length === 0) { router.push("/setup"); return; }
-    setSession(s);
-  }, [router]);
+    setCurrentIndex(startIndex);
+  }, [startIndex]);
 
   const handleFaceIssue = useCallback((issue: "no_face" | "multiple_faces") => {
     if (started) cheating.recordEvent(issue);
@@ -68,7 +68,7 @@ export default function Simulation() {
     if (!session) return;
     unlockSpeechSynthesis();
     setStarted(true);
-    const firstQ = session.questions?.[0]?.text || "";
+    const firstQ = session.questions?.[currentIndex]?.text || "";
     const fullIntro = `Welcome. I'll be conducting your ${session.job_role} interview today. Let's begin.\n\n${firstQ}`;
     setMessages([{ role: "ai", text: fullIntro }]);
     if (speakEnabled) {
@@ -77,7 +77,7 @@ export default function Simulation() {
     } else {
       setTimerActive(true);
     }
-  }, [session, speakEnabled]);
+  }, [session, speakEnabled, currentIndex]);
 
   const handleAvatarSpeakEnd = useCallback(() => {
     setAvatarSpeaking(false);
@@ -154,12 +154,13 @@ export default function Simulation() {
     if (isLast) {
       setGeneratingReport(true);
       try {
-        await cheating.flushEvents(session.session_id, "");
+        await cheating.flushEvents(session.session_id);
         const report = await generateReport(session.session_id);
         saveSession({ ...session, report });
         router.push(`/report/${session.session_id}`);
       } catch (e) {
         toast({ title: "Could not generate report", description: e instanceof Error ? e.message : "Please try again.", variant: "error" });
+        router.push(`/report/${session.session_id}`);
       } finally {
         setGeneratingReport(false);
       }
@@ -172,7 +173,7 @@ export default function Simulation() {
       setTimerActive(false);
       setMessages((m) => [...m, { role: "ai", text: next.text }]);
       speakText(next.text);
-      cheating.flushEvents(session.session_id, "");
+      cheating.flushEvents(session.session_id);
     }
   }, [session, currentIndex, router, speakText, cheating, toast]);
 
@@ -202,6 +203,13 @@ export default function Simulation() {
     handleSubmit(ans);
   }, [handleSubmit]);
 
+  if (sessionError) {
+    return (
+      <div className="min-h-screen bg-neutral-50 pt-24 px-6">
+        <ErrorState message={sessionError} onRetry={retrySession} />
+      </div>
+    );
+  }
   if (!session) return null;
 
   const questions: Question[] = session.questions;
@@ -226,8 +234,16 @@ export default function Simulation() {
             Your interviewer will read each question out loud. Click below to start — this also enables audio in your browser.
           </p>
           <Button size="lg" onClick={handleBegin} className="active:scale-95">
-            <Play size={16} /> Begin Interview
+            <Play size={16} /> {startIndex > 0 ? "Resume Interview" : "Begin Interview"}
           </Button>
+        </div>
+      )}
+
+      {cheating.suspended && (
+        <div className="fixed inset-0 z-40 bg-black/80 backdrop-blur-md flex flex-col items-center justify-center gap-4">
+          <AlertTriangle size={48} className="text-error-400" />
+          <p className="text-xl font-bold text-error-400">Session Suspended</p>
+          <p className="text-neutral-400 text-sm">Camera, microphone and timer are paused. Your recording is kept — return to this window to resume.</p>
         </div>
       )}
 
@@ -330,7 +346,7 @@ export default function Simulation() {
                     )}
                     {timerActive && !answered && inputMode === "text" && (
                       <div className="w-28">
-                        <TimerBar key={timerKey} duration={ANSWER_TIME_LIMIT_SECONDS} onTimeout={handleTimeout} />
+                        <TimerBar key={timerKey} paused={cheating.suspended} duration={ANSWER_TIME_LIMIT_SECONDS} onTimeout={handleTimeout} />
                       </div>
                     )}
                     <span className="text-[10px] text-neutral-600 font-mono">{currentIndex + 1}/{questions.length}</span>
@@ -350,7 +366,8 @@ export default function Simulation() {
                       }}
                       placeholder="Type your answer... (Enter to submit)"
                       rows={2}
-                      disabled={answered || loading}
+                      maxLength={8000}
+                      disabled={answered || loading || cheating.suspended}
                       className="flex-1 rounded-xl px-3 py-2 text-sm focus:outline-none resize-none disabled:opacity-50"
                     />
                     {!answered ? (
@@ -384,7 +401,7 @@ export default function Simulation() {
                         active={timerActive}
                         resetKey={timerKey}
                         timeLimitSeconds={ANSWER_TIME_LIMIT_SECONDS}
-                        disabled={loading}
+                        paused={cheating.suspended}
                         onFinalize={handleVoiceFinalize}
                         onListeningChange={setVoiceListening}
                         onBusyChange={setVoiceBusy}
