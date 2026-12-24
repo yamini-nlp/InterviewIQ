@@ -12,7 +12,8 @@ export interface CheatingEvent {
 export function useCheatingDetection(
   active: boolean,
   micStreamRef?: React.MutableRefObject<MediaStream | null>,
-  videoStreamRef?: React.MutableRefObject<MediaStream | null>
+  videoStreamRef?: React.MutableRefObject<MediaStream | null>,
+  sessionId?: string | null
 ) {
   const [events, setEvents] = useState<CheatingEvent[]>([]);
   const [showWarning, setShowWarning] = useState(false);
@@ -23,6 +24,49 @@ export function useCheatingDetection(
   const devtoolsRef = useRef(false);
   const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingEventsRef = useRef<CheatingEvent[]>([]);
+  const sendQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const activeRef = useRef(active);
+  const sessionIdRef = useRef(sessionId);
+  const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  activeRef.current = active;
+  sessionIdRef.current = sessionId;
+
+  const sendPending = useCallback(async (targetSessionId: string) => {
+    const toFlush = pendingEventsRef.current.slice(0, 100);
+    if (toFlush.length === 0) return;
+    pendingEventsRef.current = pendingEventsRef.current.slice(toFlush.length);
+    const requeue = () => {
+      pendingEventsRef.current = [...toFlush, ...pendingEventsRef.current];
+    };
+    try {
+      const res = await authorizedFetch("/api/proxy/api/integrity/events", {
+        method: "POST",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          events: toFlush.map((e) => ({
+            session_id: targetSessionId,
+            event_type: e.type,
+            timestamp: e.timestamp,
+            count: e.count,
+            metadata: e.metadata || {},
+          })),
+        }),
+      });
+      if (!res.ok && (res.status >= 500 || res.status === 401)) requeue();
+    } catch {
+      requeue();
+    }
+  }, []);
+
+  const flushEvents = useCallback(
+    (targetSessionId: string) => {
+      sendQueueRef.current = sendQueueRef.current.then(() => sendPending(targetSessionId));
+      return sendQueueRef.current;
+    },
+    [sendPending]
+  );
 
   const triggerWarning = useCallback((msg: string) => {
     setWarningMessage(msg);
@@ -32,10 +76,12 @@ export function useCheatingDetection(
   }, []);
 
   const recordEvent = useCallback((type: CheatingEvent["type"], metadata?: Record<string, any>) => {
+    if (!activeRef.current) return;
     countsRef.current[type] = (countsRef.current[type] || 0) + 1;
     const ev: CheatingEvent = { type, timestamp: Date.now(), count: countsRef.current[type], metadata };
     setEvents((prev) => [...prev, ev]);
     pendingEventsRef.current.push(ev);
+    if (sessionIdRef.current) flushEvents(sessionIdRef.current);
     const messages: Record<string, string> = {
       tab_switch: `⚠ Tab switch flagged (${countsRef.current[type]}x) — camera & mic disabled`,
       copy_paste: `⚠ Copy/paste detected (${countsRef.current[type]}x)`,
@@ -48,7 +94,7 @@ export function useCheatingDetection(
       mic_muted: `⚠ Microphone appears to be muted`,
     };
     triggerWarning(messages[type] || `⚠ Suspicious activity detected`);
-  }, [triggerWarning]);
+  }, [triggerWarning, flushEvents]);
 
   const suspendMedia = useCallback(() => {
     if (micStreamRef?.current) {
@@ -82,6 +128,7 @@ export function useCheatingDetection(
 
     const onVisibilityChange = () => {
       if (document.hidden) {
+        if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
         recordEvent("tab_switch");
         suspendMedia();
       } else {
@@ -89,7 +136,10 @@ export function useCheatingDetection(
       }
     };
     const onBlur = () => {
-      recordEvent("window_blur");
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = setTimeout(() => {
+        if (!document.hidden) recordEvent("window_blur");
+      }, 300);
       suspendMedia();
     };
     const onFocus = () => resumeMedia();
@@ -102,6 +152,9 @@ export function useCheatingDetection(
       recordEvent("right_click");
     };
     const onActivity = () => resetInactivityTimer();
+    const onPageHide = () => {
+      if (sessionIdRef.current) sendPending(sessionIdRef.current);
+    };
 
     const devtoolsCheck = setInterval(() => {
       const threshold = 160;
@@ -115,6 +168,7 @@ export function useCheatingDetection(
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("pagehide", onPageHide);
     document.addEventListener("paste", onPaste);
     document.addEventListener("contextmenu", onContextMenu);
     document.addEventListener("mousemove", onActivity);
@@ -128,42 +182,17 @@ export function useCheatingDetection(
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pagehide", onPageHide);
+      if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
       document.removeEventListener("paste", onPaste);
       document.removeEventListener("contextmenu", onContextMenu);
       document.removeEventListener("mousemove", onActivity);
       document.removeEventListener("keydown", onActivity);
     };
-  }, [active, recordEvent, suspendMedia, resumeMedia, resetInactivityTimer]);
+  }, [active, recordEvent, suspendMedia, resumeMedia, resetInactivityTimer, sendPending]);
 
   useEffect(() => {
     return () => { if (warningTimerRef.current) clearTimeout(warningTimerRef.current); };
-  }, []);
-
-  const flushEvents = useCallback(async (sessionId: string, _authToken?: string) => {
-    const toFlush = [...pendingEventsRef.current];
-    if (toFlush.length === 0) return;
-    pendingEventsRef.current = [];
-    const requeue = () => {
-      pendingEventsRef.current = [...toFlush, ...pendingEventsRef.current];
-    };
-    try {
-      const res = await authorizedFetch("/api/proxy/api/integrity/events", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          events: toFlush.map((e) => ({
-            session_id: sessionId,
-            event_type: e.type,
-            timestamp: e.timestamp,
-            count: e.count,
-            metadata: e.metadata || {},
-          })),
-        }),
-      });
-      if (!res.ok && (res.status >= 500 || res.status === 401)) requeue();
-    } catch {
-      requeue();
-    }
   }, []);
 
   const getSummary = useCallback(() => ({
