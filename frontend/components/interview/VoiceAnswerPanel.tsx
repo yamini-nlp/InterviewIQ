@@ -11,7 +11,7 @@ interface VoiceAnswerPanelProps {
   active: boolean;
   resetKey: string | number;
   timeLimitSeconds?: number;
-  disabled?: boolean;
+  paused?: boolean;
   onFinalize: (answer: string, reason: FinalizeReason) => void;
   onListeningChange?: (listening: boolean) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -26,7 +26,7 @@ export function VoiceAnswerPanel({
   active,
   resetKey,
   timeLimitSeconds = 120,
-  disabled,
+  paused = false,
   onFinalize,
   onListeningChange,
   onBusyChange,
@@ -63,16 +63,16 @@ export function VoiceAnswerPanel({
   }, [resetKey, voice.reset]);
 
   useEffect(() => {
-    if (active && !disabled && voice.phase === "idle") {
+    if (active && !paused && voice.phase === "idle") {
       voice.begin();
     }
-  }, [active, disabled, voice.phase, voice.begin]);
+  }, [active, paused, voice.phase, voice.begin]);
 
   useEffect(() => {
-    if (disabled && voice.isListening) {
-      voice.reset();
-    }
-  }, [disabled, voice.isListening, voice.reset]);
+    if (!voice.isListening) return;
+    if (paused) voice.pause();
+    else if (voice.isPaused) voice.resume();
+  }, [paused, voice.isListening, voice.isPaused, voice.pause, voice.resume]);
 
   useEffect(() => {
     if ((voice.phase === "mic_error" || voice.phase === "unsupported") && !erroredNotifiedRef.current) {
@@ -201,7 +201,7 @@ export function VoiceAnswerPanel({
           </span>
           <span className="text-xs font-mono text-neutral-600">
             <Mic size={11} className="inline -mt-0.5 mr-1" />
-            Listening
+            {voice.isPaused ? "Paused" : "Listening"}
           </span>
         </div>
         <span className={cn("font-mono text-xs tabular-nums transition-colors duration-500", timeColor)}>
@@ -236,7 +236,7 @@ export function VoiceAnswerPanel({
 
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] text-neutral-500">Say "That's all" or press Done when finished</span>
-        <Button variant="primary" size="sm" onClick={handleDone} disabled={voice.isFinalizing} className="active:scale-95">
+        <Button variant="primary" size="sm" onClick={handleDone} disabled={voice.isFinalizing || voice.isPaused} className="active:scale-95">
           Done
         </Button>
       </div>
