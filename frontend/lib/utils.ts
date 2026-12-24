@@ -16,7 +16,8 @@ export function categoryColor(c: string) {
     : "bg-teal-500/15 text-teal-300";
 }
 
-export function scoreColor(s: number) {
+export function scoreColor(s: number | null) {
+  if (s === null) return "text-neutral-500";
   if (s >= 8) return "text-emerald-400";
   if (s >= 6) return "text-amber-400";
   if (s >= 4) return "text-orange-400";
