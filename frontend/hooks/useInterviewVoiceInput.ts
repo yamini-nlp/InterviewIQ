@@ -32,6 +32,9 @@ interface UseInterviewVoiceInputResult {
   begin: () => Promise<void>;
   done: () => void;
   reset: () => void;
+  isPaused: boolean;
+  pause: () => void;
+  resume: () => void;
 }
 
 const CANDIDATE_MIME_TYPES = [
@@ -102,6 +105,8 @@ export function useInterviewVoiceInput({
   const [liveTranscript, setLiveTranscript] = useState("");
   const [micError, setMicError] = useState<string | null>(null);
   const [speechSupported, setSpeechSupported] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const pausedAtRef = useRef<number | null>(null);
 
   const phaseRef = useRef<VoiceAnswerPhase>("idle");
   const finalizedRef = useRef(false);
@@ -220,6 +225,8 @@ export function useInterviewVoiceInput({
     (reason: FinalizeReason) => {
       if (finalizedRef.current) return;
       finalizedRef.current = true;
+      pausedAtRef.current = null;
+      setIsPaused(false);
       clearTimer();
       stopRecognition();
       setPhaseSafe("finalizing");
@@ -327,6 +334,8 @@ export function useInterviewVoiceInput({
     if (beginningRef.current || phaseRef.current !== "idle") return;
     beginningRef.current = true;
     finalizedRef.current = false;
+    pausedAtRef.current = null;
+    setIsPaused(false);
     finalTranscriptRef.current = "";
     interimTranscriptRef.current = "";
     chunksRef.current = [];
@@ -417,6 +426,30 @@ export function useInterviewVoiceInput({
     }
   }, [timeLimitSeconds, startRecognition, tickTimer, clearTimer, releaseStream, releaseAudioGraph, setPhaseSafe, finalize]);
 
+  const pause = useCallback(() => {
+    if (phaseRef.current !== "listening" || pausedAtRef.current !== null) return;
+    pausedAtRef.current = Date.now();
+    setIsPaused(true);
+    clearTimer();
+    finalTranscriptRef.current = `${finalTranscriptRef.current} ${interimTranscriptRef.current}`.trim();
+    interimTranscriptRef.current = "";
+    stopRecognition();
+    if (mediaRecorderRef.current?.state === "recording") mediaRecorderRef.current.pause();
+  }, [clearTimer, stopRecognition]);
+
+  const resume = useCallback(() => {
+    if (phaseRef.current !== "listening" || pausedAtRef.current === null) return;
+    if (startTimestampRef.current !== null) {
+      startTimestampRef.current += Date.now() - pausedAtRef.current;
+    }
+    pausedAtRef.current = null;
+    setIsPaused(false);
+    if (mediaRecorderRef.current?.state === "paused") mediaRecorderRef.current.resume();
+    startRecognition();
+    clearTimer();
+    timerIntervalRef.current = setInterval(tickTimer, 250);
+  }, [startRecognition, clearTimer, tickTimer]);
+
   const done = useCallback(() => {
     if (phaseRef.current !== "listening") return;
     finalize("done");
@@ -427,6 +460,8 @@ export function useInterviewVoiceInput({
     finalizedRef.current = false;
     beginningRef.current = false;
     startTimestampRef.current = null;
+    pausedAtRef.current = null;
+    setIsPaused(false);
     lastEmittedSecondRef.current = null;
     finalTranscriptRef.current = "";
     interimTranscriptRef.current = "";
@@ -451,5 +486,8 @@ export function useInterviewVoiceInput({
     begin,
     done,
     reset,
+    isPaused,
+    pause,
+    resume,
   };
 }
