@@ -1,6 +1,6 @@
 export type Difficulty = "easy" | "medium" | "hard";
 export type Category = "technical" | "behavioral" | "scenario";
-export type Correctness = "Correct" | "Partially Correct" | "Incorrect";
+export type Correctness = "Correct" | "Partially Correct" | "Incorrect" | "Skipped" | "Not Scored";
 export type Mode = "practice" | "simulation";
 export type Sentiment = "confident" | "calm" | "stressed" | "anxious" | "uncertain" | "evasive" | "cheated" | "neutral";
 
@@ -26,10 +26,8 @@ export interface Feedback {
 }
 
 export interface CategoryScore {
-  technical_knowledge: number;
-  communication: number;
-  clarity: number;
-  confidence: number;
+  technical_knowledge: number | null;
+  communication: number | null;
 }
 
 export interface IntegritySummary {
@@ -44,13 +42,12 @@ export interface Report {
   session_id: string;
   job_role: string;
   mode: Mode;
-  overall_score: number;
+  overall_score: number | null;
   category_scores: CategoryScore;
   weak_areas: string[];
   recommended_topics: string[];
   suggested_improvements: string[];
   communication_improvement: string[];
-  body_language_improvement: string[];
   brutal_assessment: string;
   overall_sentiment: string;
   overall_intent: string;
@@ -58,6 +55,9 @@ export interface Report {
   integrity_summary: IntegritySummary;
   total_questions: number;
   completed_questions: number;
+  scored_questions?: number;
+  skipped_questions?: number;
+  not_scored_questions?: number;
   hiring_recommendation?: string;
 }
 
@@ -66,7 +66,7 @@ export interface QuestionBreakdown {
   category: Category;
   difficulty: Difficulty;
   answer: string;
-  score: number;
+  score: number | null;
   correctness: Correctness;
   sentiment: Sentiment;
   intent: string;
