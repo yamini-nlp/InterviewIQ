@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field, field_validator
+from typing import Annotated, Any, Dict, List, Optional
 from datetime import datetime, timezone
 from enum import Enum
 import math
@@ -119,39 +119,48 @@ class MLIMAnalysis(BaseModel):
 
 
 class GoalState(BaseModel):
-    dominant_goal: str
-    goal_belief_distribution: Dict[str, float]
+    dominant_goal: str = Field(..., max_length=200)
+    goal_belief_distribution: Dict[str, float] = Field(..., max_length=50)
     confidence_level: float
     goal_drift_detected: bool
-    session_trajectory: str
+    session_trajectory: str = Field(..., max_length=200)
     engagement_level: float
     stress_indicators: float
     readiness_estimate: float
-    recommended_system_action: str
-    hiring_readiness_signal: Optional[str] = None
-    belief_update_trace: Dict[str, Any] = {}
+    recommended_system_action: str = Field(..., max_length=200)
+    hiring_readiness_signal: Optional[str] = Field(None, max_length=200)
+    belief_update_trace: Dict[str, Any] = Field(default_factory=dict, max_length=50)
     goal_drift_kl_divergence: float = 0.0
 
 
 class InteractionEntry(BaseModel):
-    question: str
-    answer: str
+    question: str = Field(..., max_length=2000)
+    answer: str = Field(..., max_length=8000)
     score: int
-    intent_label: Optional[str] = None
+    intent_label: Optional[str] = Field(None, max_length=100)
     timestamp: Optional[datetime] = None
 
 
 class MLIMAnalyzeRequest(BaseModel):
-    session_id: str
-    question_id: str
-    question_text: str
-    answer_text: str
-    job_role: str
-    context_utterances: List[str] = []
-    interaction_history: List[InteractionEntry] = []
+    session_id: str = Field(..., min_length=1, max_length=100)
+    question_id: str = Field(..., min_length=1, max_length=100)
+    question_text: str = Field(..., max_length=2000)
+    answer_text: str = Field(..., max_length=8000)
+    job_role: str = Field(..., max_length=200)
+    context_utterances: List[Annotated[str, Field(max_length=8000)]] = Field(
+        default_factory=list, max_length=20
+    )
+    interaction_history: List[InteractionEntry] = Field(default_factory=list, max_length=50)
     prior_goal_state: Optional[GoalState] = None
     face_snapshot: Optional[Dict[str, Any]] = None
     voice_features: Optional[Dict[str, Any]] = None
+
+    @field_validator("face_snapshot", "voice_features", "prior_goal_state")
+    @classmethod
+    def nested_data_must_be_small(cls, value):
+        if value is not None and len(str(value)) > 5000:
+            raise ValueError("nested data is too large")
+        return value
 
 
 class MLIMSessionSummary(BaseModel):
@@ -186,8 +195,8 @@ class EscalationRecord(BaseModel):
 
 
 class EscalationUpdateRequest(BaseModel):
-    status: str
-    reviewer_notes: Optional[str] = None
+    status: str = Field(..., max_length=50)
+    reviewer_notes: Optional[str] = Field(None, max_length=2000)
 
 
 class FairnessProbeResult(BaseModel):
