@@ -1,7 +1,9 @@
 "use client";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { loadSession, saveSession } from "@/lib/storage";
+import { saveSession } from "@/lib/storage";
+import { useResumableSession } from "@/hooks/useResumableSession";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { evaluateAnswer, generateReport } from "@/lib/api";
 import { Question, Feedback } from "@/types";
 import { VideoPanel, FaceDetectionData } from "@/components/interview/VideoPanel";
@@ -26,7 +28,7 @@ const ANSWER_TIME_LIMIT_SECONDS = 120;
 export default function Practice() {
   const router = useRouter();
   const { toast } = useToast();
-  const [session, setSession] = useState<any>(null);
+  const { session, startIndex, error: sessionError, retry: retrySession } = useResumableSession("practice");
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answer, setAnswer] = useState("");
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -48,13 +50,11 @@ export default function Practice() {
   const lastAnswerRef = useRef("");
   const submittingRef = useRef(false);
   const mlim = useMLIM();
-  const cheating = useCheatingDetection(true, micStreamRef, videoStreamRef);
+  const cheating = useCheatingDetection(started, micStreamRef, videoStreamRef, session?.session_id);
 
   useEffect(() => {
-    const s = loadSession();
-    if (!s || !Array.isArray(s.questions) || s.questions.length === 0) { router.push("/setup"); return; }
-    setSession(s);
-  }, [router]);
+    setCurrentIndex(startIndex);
+  }, [startIndex]);
 
   const handleFaceIssue = useCallback((issue: "no_face" | "multiple_faces") => {
     if (started) cheating.recordEvent(issue);
@@ -64,11 +64,11 @@ export default function Practice() {
     if (!session) return;
     unlockSpeechSynthesis();
     setStarted(true);
-    const q = session.questions?.[0]?.text || "";
+    const q = session.questions?.[currentIndex]?.text || "";
     const intro = `Welcome. Let's begin your ${session.job_role} practice session.\n\n${q}`;
     if (ttsEnabled) { setAvatarText(intro); setAvatarSpeaking(true); }
     else setTimerActive(true);
-  }, [session, ttsEnabled]);
+  }, [session, ttsEnabled, currentIndex]);
 
   const speak = useCallback((text: string) => {
     if (!ttsEnabled) { setTimerActive(true); return; }
@@ -130,12 +130,13 @@ export default function Practice() {
     const isLast = currentIndex === questions.length - 1;
     if (isLast) {
       try {
-        await cheating.flushEvents(session.session_id, "");
+        await cheating.flushEvents(session.session_id);
         const report = await generateReport(session.session_id);
         saveSession({ ...session, report });
         router.push(`/report/${session.session_id}`);
       } catch (e) {
         toast({ title: "Could not generate report", description: e instanceof Error ? e.message : "Please try again.", variant: "error" });
+        router.push(`/report/${session.session_id}`);
       }
     } else {
       const next = questions[currentIndex + 1];
@@ -146,7 +147,7 @@ export default function Practice() {
       setTimerKey((k) => k + 1);
       setTimerActive(false);
       speak(next.text);
-      cheating.flushEvents(session.session_id, "");
+      cheating.flushEvents(session.session_id);
     }
   }, [session, currentIndex, router, speak, toast, cheating]);
 
@@ -167,6 +168,13 @@ export default function Practice() {
     handleSubmit(ans);
   }, [handleSubmit]);
 
+  if (sessionError) {
+    return (
+      <div className="min-h-screen bg-neutral-50 pt-24 px-6">
+        <ErrorState message={sessionError} onRetry={retrySession} />
+      </div>
+    );
+  }
   if (!session) return null;
   const questions: Question[] = session.questions;
   const current = questions[currentIndex];
@@ -191,7 +199,7 @@ export default function Practice() {
             Your interviewer will read each question out loud. Click below to start — this also enables audio in your browser.
           </p>
           <Button size="lg" onClick={handleBegin} className="active:scale-95">
-            <Play size={16} /> Begin Practice
+            <Play size={16} /> {startIndex > 0 ? "Resume Practice" : "Begin Practice"}
           </Button>
         </div>
       )}
@@ -200,7 +208,7 @@ export default function Practice() {
         <div className="fixed inset-0 z-40 bg-black/80 backdrop-blur-md flex flex-col items-center justify-center gap-4">
           <AlertTriangle size={48} className="text-error-400" />
           <p className="text-xl font-bold text-error-400">Session Suspended</p>
-          <p className="text-neutral-400 text-sm">Tab switch flagged. Camera & microphone disabled — return to this window to resume.</p>
+          <p className="text-neutral-400 text-sm">Camera, microphone and timer are paused. Your recording is kept — return to this window to resume.</p>
         </div>
       )}
 
@@ -265,7 +273,7 @@ export default function Practice() {
                         </button>
                         {timerActive && inputMode === "text" && (
                           <div className="w-28">
-                            <TimerBar key={timerKey} duration={ANSWER_TIME_LIMIT_SECONDS} onTimeout={handleTimeout} />
+                            <TimerBar key={timerKey} paused={cheating.suspended} duration={ANSWER_TIME_LIMIT_SECONDS} onTimeout={handleTimeout} />
                           </div>
                         )}
                       </div>
@@ -279,6 +287,7 @@ export default function Practice() {
                           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && answer.trim()) { e.preventDefault(); handleSubmit(); } }}
                           placeholder="Type your answer... (Enter to submit)"
                           rows={3}
+                          maxLength={8000}
                           disabled={loading || cheating.suspended}
                           className="flex-1 rounded-xl px-3 py-2 text-sm resize-none disabled:opacity-50"
                         />
@@ -291,7 +300,7 @@ export default function Practice() {
                         active={timerActive}
                         resetKey={timerKey}
                         timeLimitSeconds={ANSWER_TIME_LIMIT_SECONDS}
-                        disabled={cheating.suspended || loading}
+                        paused={cheating.suspended}
                         onFinalize={handleVoiceFinalize}
                         onListeningChange={setVoiceListening}
                         onBusyChange={setVoiceBusy}
