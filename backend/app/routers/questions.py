@@ -4,7 +4,7 @@ from app.services.question_service import generate_questions
 from app.services.groq_service import transcribe_audio
 from app.database import get_db
 from app.models.session import SessionMode
-from app.auth.dependencies import get_current_user
+from app.core.llm_guard import llm_limit
 from app.core import metrics
 from datetime import datetime, timezone
 import uuid
@@ -18,8 +18,12 @@ MAX_AUDIO_BYTES = 25 * 1024 * 1024
 
 
 @router.post("/generate")
-async def generate(request: GenerateQuestionsRequest, current_user: dict = Depends(get_current_user)):
+async def generate(request: GenerateQuestionsRequest, current_user: dict = Depends(llm_limit("generate", 5))):
     try:
+        db = get_db()
+        if db is None:
+            raise HTTPException(status_code=503, detail="Database unavailable. Please try again shortly.")
+
         questions = await generate_questions(
             request.job_role,
             request.job_description,
@@ -48,12 +52,11 @@ async def generate(request: GenerateQuestionsRequest, current_user: dict = Depen
             "overall_score": None,
         }
         try:
-            db = get_db()
-            if db is not None:
-                await db.sessions.insert_one(session_data.copy())
+            await db.sessions.insert_one(session_data.copy())
         except Exception as db_error:
             metrics.record_mongo_error(operation="sessions_insert")
-            logger.warning(f"DB save skipped for session {session_id}: {db_error}")
+            logger.error(f"DB save failed for session {session_id}: {db_error}")
+            raise HTTPException(status_code=503, detail="Your session could not be saved. Please try again.")
 
         return {"session_id": session_id, "questions": [q.model_dump() for q in questions]}
     except HTTPException:
@@ -69,7 +72,7 @@ async def generate(request: GenerateQuestionsRequest, current_user: dict = Depen
 
 
 @router.post("/transcribe")
-async def transcribe(audio: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+async def transcribe(audio: UploadFile = File(...), current_user: dict = Depends(llm_limit("transcribe", 15))):
     try:
         audio_bytes = await audio.read()
         if not audio_bytes:
