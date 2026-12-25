@@ -7,6 +7,7 @@ from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.services.mlim.explain import feature_attribution, counterfactual_explanation
 from app.core import metrics
+from app.services.mlim.coerce import safe_float
 from app.models.mlim import (
     ASLOutput,
     PELOutput,
@@ -53,19 +54,12 @@ RESPONSE_MODIFIERS: Dict[str, str] = {
 }
 
 
-def _safe_float(value, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
 def _uniform_intent_distribution() -> Dict[str, float]:
     return {label: 1.0 / len(INTENT_LABELS) for label in INTENT_LABELS}
 
 
 def _normalize_distribution(dist: Dict[str, float]) -> Dict[str, float]:
-    cleaned = {label: max(_safe_float(dist.get(label, 0.0)), 0.0) for label in INTENT_LABELS}
+    cleaned = {label: max(safe_float(dist.get(label, 0.0)), 0.0) for label in INTENT_LABELS}
     total = sum(cleaned.values())
     if total <= 0:
         return _uniform_intent_distribution()
@@ -139,7 +133,7 @@ def apply_feature_weighted_prior(
     weighted = dict(normalized)
 
     for feature_key, (label, boost_weight) in FEATURE_INTENT_BOOSTS.items():
-        signal = max(0.0, min(1.0, _safe_float(feature_vector.get(feature_key, 0.0))))
+        signal = max(0.0, min(1.0, safe_float(feature_vector.get(feature_key, 0.0))))
         if signal > 0.0 and label in weighted:
             weighted[label] = weighted[label] * (1.0 + boost_weight * signal)
 
@@ -177,7 +171,7 @@ over the speaker's underlying communicative intent for this turn.
 {USER_TEXT_NOTICE}
 
 Job Role: {delimit(job_role)}
-Current Question: "{question_text}"
+Current Question: {delimit(question_text)}
 Current Utterance: {delimit(utterance)}
 
 Affective signals (Layer 1): sentiment={asl.sentiment}, valence={asl.valence:.2f}, arousal={asl.arousal:.2f}, affective_masking_detected={asl.affective_masking_detected}
@@ -207,6 +201,8 @@ Respond ONLY in this exact JSON format:
 
 def _build_clarification_prompt(intent_label: str, question_text: str) -> str:
     if intent_label == "expressing_confusion":
+        if len(question_text) > 300:
+            question_text = question_text[:297].rstrip() + "..."
         return f"It sounds like the question may not have been fully clear — would it help to rephrase \"{question_text}\"?"
     return "Could you clarify what you meant by that last response?"
 
@@ -284,7 +280,7 @@ async def _compute_ifl_impl(
         prompt = _build_prompt(utterance, question_text, job_role, asl, pel, gstl)
         data = await call_groq_json(prompt, model=FAST_MODEL)
         scores = data.get("intent_distribution")
-        if not isinstance(scores, dict) or not any(_safe_float(scores.get(label)) > 0 for label in INTENT_LABELS):
+        if not isinstance(scores, dict) or not any(safe_float(scores.get(label)) > 0 for label in INTENT_LABELS):
             raise ValueError("IFL returned no usable intent distribution")
         raw_distribution = _normalize_distribution(scores)
     except Exception as e:
@@ -329,6 +325,7 @@ async def _compute_ifl_impl(
         failure_mode_explanation=failure_mode_explanation,
         attributions=attributions,
         counterfactual="",
+        model_available=model_available,
     )
 
     temp_analysis = MLIMAnalysis(
@@ -343,18 +340,4 @@ async def _compute_ifl_impl(
 
     counterfactual = await counterfactual_explanation(temp_analysis)
 
-    return IFLOutput(
-        intent_label=intent_label,
-        intent_confidence=intent_confidence,
-        intent_distribution=adjusted_distribution,
-        raw_intent_distribution=raw_distribution,
-        feature_vector=feature_vector,
-        entropy=entropy_value,
-        should_solicit_clarification=should_solicit_clarification,
-        clarification_prompt=clarification_prompt,
-        intent_aware_response_modifier=RESPONSE_MODIFIERS.get(intent_label, "proceed_standard"),
-        failure_mode_detected=failure_mode_detected,
-        failure_mode_explanation=failure_mode_explanation,
-        attributions=attributions,
-        counterfactual=counterfactual,
-    )
+    return temp_ifl.model_copy(update={"counterfactual": counterfactual})
