@@ -1,12 +1,14 @@
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from app.auth.dependencies import get_current_user
 from app.core.llm_guard import llm_limit
 from app.core.session_access import require_owned_session
 from app.database import get_db
 from app.services.groq_service import stream_groq
-from app.prompts.simulator import build_simulator_prompt
+from app.prompts.simulator import build_clarification_prompt, build_simulator_prompt
 from app.core import metrics
+from pydantic import BaseModel, Field
+from typing import Literal
 import json
 import asyncio
 import logging
@@ -14,6 +16,23 @@ import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/sessions", tags=["stream"])
+
+
+class StreamRequest(BaseModel):
+    question_index: int = Field(0, ge=0)
+    interviewer_style: Literal["professional", "friendly", "strict"] = "professional"
+    mlim_modifier: Literal[
+        "",
+        "proceed_standard",
+        "gentle_probe",
+        "escalate_difficulty",
+        "clarify_and_simplify",
+        "acknowledge_and_redirect",
+        "validate_and_reinforce",
+        "encourage_retry",
+        "redirect_to_question",
+    ] = ""
+    clarification_prompt: str = Field("", max_length=500)
 
 
 async def _event_generator(
@@ -68,13 +87,7 @@ async def _event_generator(
             last_answer = answers[-1].get("text", "") if answers else ""
 
         if clarification_prompt:
-            prompt = (
-                f'You are a professional interviewer. The candidate answered "{last_answer}" '
-                f'to the question "{question_text}".\n\n'
-                f'Ask this specific clarification: "{clarification_prompt}"\n\n'
-                f"Rephrase it naturally as a real interviewer would ask it. "
-                f"Return ONLY the rephrased question, nothing else."
-            )
+            prompt = build_clarification_prompt(question_text, last_answer, clarification_prompt)
         else:
             prompt = build_simulator_prompt(
                 question_text,
@@ -116,23 +129,20 @@ async def get_session_state(session_id: str, current_user: dict = Depends(get_cu
     }
 
 
-@router.get("/{session_id}/stream")
+@router.post("/{session_id}/stream")
 async def stream_session(
     session_id: str,
-    question_index: int = Query(default=0, ge=0),
-    interviewer_style: str = Query(default="professional", max_length=50),
-    mlim_modifier: str = Query(default="", max_length=500),
-    clarification_prompt: str = Query(default="", max_length=500),
+    request: StreamRequest,
     current_user: dict = Depends(llm_limit("stream", 20)),
 ):
     return StreamingResponse(
         _event_generator(
             session_id=session_id,
-            question_index=question_index,
+            question_index=request.question_index,
             user_id=current_user["id"],
-            interviewer_style=interviewer_style,
-            mlim_modifier=mlim_modifier,
-            clarification_prompt=clarification_prompt,
+            interviewer_style=request.interviewer_style,
+            mlim_modifier=request.mlim_modifier,
+            clarification_prompt=request.clarification_prompt,
         ),
         media_type="text/event-stream",
         headers={
