@@ -7,7 +7,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/useToast";
 import { getTheme, setTheme as persistTheme, type Theme } from "@/lib/theme";
-import { exportUserData, deleteAccount, logoutAllDevices } from "@/lib/api";
+import { exportUserData, deleteAccount, logoutAllDevices, getPrivacyPolicy, type PrivacyPolicy } from "@/lib/api";
 import { Sun, Moon, Download, Trash2, LogOut, ShieldOff } from "lucide-react";
 
 const THEME_OPTIONS: { value: Theme; label: string; icon: typeof Sun }[] = [
@@ -26,6 +26,12 @@ export default function SettingsPage() {
   const [deleting, setDeleting] = useState(false);
   const [signOutAllDialogOpen, setSignOutAllDialogOpen] = useState(false);
   const [signingOutAll, setSigningOutAll] = useState(false);
+
+  const [policy, setPolicy] = useState<PrivacyPolicy | null>(null);
+
+  useEffect(() => {
+    getPrivacyPolicy().then(setPolicy).catch(() => setPolicy(null));
+  }, []);
 
   useEffect(() => {
     setThemeState(getTheme());
@@ -107,7 +113,7 @@ export default function SettingsPage() {
 
   return (
     <div className="min-h-screen bg-neutral-50">
-      <main className="pt-24 pb-16 px-6 max-w-3xl mx-auto space-y-6">
+      <div className="pt-8 pb-16 px-6 max-w-3xl mx-auto space-y-6">
         <div>
           <h1 className="font-display text-3xl font-bold">Settings</h1>
           <p className="text-neutral-500 mt-1">Manage your account, appearance, and data</p>
@@ -182,7 +188,23 @@ export default function SettingsPage() {
             </Button>
           </CardFooter>
         </Card>
-      </main>
+
+        {policy && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Privacy policy summary</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm text-neutral-600">
+              {Object.values(policy.data_collected).map((text) => (
+                <p key={text}>{text}</p>
+              ))}
+              <p>{policy.retention_period}</p>
+              <p>{policy.purpose_limitation}</p>
+              <p>{policy.user_rights}</p>
+            </CardContent>
+          </Card>
+        )}
+      </div>
 
       <Dialog
         open={deleteDialogOpen}
