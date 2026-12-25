@@ -1,6 +1,8 @@
 "use client";
-import { useState, useCallback, useEffect } from "react";
-import { runMLIMAnalysis, getSessionAnalyses } from "@/lib/mlim-api";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { streamMLIMAnalysis, getSessionAnalyses } from "@/lib/mlim-api";
+import { startStream, pushLayer, endStream, resetStream } from "@/lib/mlim-stream";
+import { takeVoiceFeatures } from "@/lib/voice-features";
 import { MLIMAnalysis, MLIMAnalyzeRequest } from "@/types/mlim";
 
 export interface MLIMAnalyzeParams {
@@ -10,69 +12,52 @@ export interface MLIMAnalyzeParams {
   answerText: string;
   jobRole: string;
   faceSnapshot?: Record<string, unknown> | null;
-  voiceFeatures?: Record<string, unknown> | null;
 }
 
 export interface UseMLIMState {
   latestAnalysis: MLIMAnalysis | null;
-  analysisHistory: MLIMAnalysis[];
   isAnalyzing: boolean;
   error: string | null;
   analyze: (params: MLIMAnalyzeParams) => Promise<MLIMAnalysis | null>;
-  clearSession: () => void;
 }
 
 export function useMLIM(): UseMLIMState {
   const [latestAnalysis, setLatestAnalysis] = useState<MLIMAnalysis | null>(null);
-  const [analysisHistory, setAnalysisHistory] = useState<MLIMAnalysis[]>([]);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const activeRef = useRef(0);
 
-  const buildRequest = useCallback((params: MLIMAnalyzeParams): MLIMAnalyzeRequest => ({
-    session_id: params.sessionId,
-    question_id: params.questionId,
-    question_text: params.questionText,
-    answer_text: params.answerText,
-    job_role: params.jobRole,
-    face_snapshot: params.faceSnapshot ?? null,
-    voice_features: params.voiceFeatures ?? null,
-  }), []);
-
-  const recordResult = useCallback((result: MLIMAnalysis) => {
-    setLatestAnalysis(result);
-    setAnalysisHistory((prev) => [...prev, result]);
-  }, []);
+  useEffect(() => resetStream, []);
 
   const analyze = useCallback(async (params: MLIMAnalyzeParams): Promise<MLIMAnalysis | null> => {
+    const request: MLIMAnalyzeRequest = {
+      session_id: params.sessionId,
+      question_id: params.questionId,
+      question_text: params.questionText,
+      answer_text: params.answerText,
+      job_role: params.jobRole,
+      face_snapshot: params.faceSnapshot ?? null,
+      voice_features: takeVoiceFeatures(params.answerText),
+    };
+    activeRef.current += 1;
     setIsAnalyzing(true);
     setError(null);
+    const run = startStream();
     try {
-      const req = buildRequest(params);
-      const result = await runMLIMAnalysis(req);
-      recordResult(result);
+      const result = await streamMLIMAnalysis(request, (event) => pushLayer(run, event));
+      setLatestAnalysis(result);
       return result;
     } catch (e) {
       setError(e instanceof Error ? e.message : "MLIM analysis failed");
       return null;
     } finally {
-      setIsAnalyzing(false);
+      endStream(run);
+      activeRef.current -= 1;
+      setIsAnalyzing(activeRef.current > 0);
     }
-  }, [buildRequest, recordResult]);
-
-  const clearSession = useCallback(() => {
-    setLatestAnalysis(null);
-    setAnalysisHistory([]);
-    setError(null);
   }, []);
 
-  return {
-    latestAnalysis,
-    analysisHistory,
-    isAnalyzing,
-    error,
-    analyze,
-    clearSession,
-  };
+  return { latestAnalysis, isAnalyzing, error, analyze };
 }
 
 export interface UseSessionAnalysesState {
