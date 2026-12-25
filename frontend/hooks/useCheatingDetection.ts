@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, useCallback } from "react";
 import { authorizedFetch } from "@/lib/mlim-api";
+import { isMediaPromptOpen } from "@/lib/media-permission";
 
 export interface CheatingEvent {
   type: "tab_switch" | "copy_paste" | "window_blur" | "right_click" | "devtools_open" | "inactivity" | "multiple_faces" | "no_face" | "mic_muted";
@@ -137,6 +138,7 @@ export function useCheatingDetection(
       }
     };
     const onBlur = () => {
+      if (isMediaPromptOpen()) return;
       if (blurTimerRef.current) clearTimeout(blurTimerRef.current);
       blurTimerRef.current = setTimeout(() => {
         if (!document.hidden) recordEvent("window_blur");
@@ -157,9 +159,22 @@ export function useCheatingDetection(
       if (sessionIdRef.current) sendPending(sessionIdRef.current);
     };
 
+    let baseline: { ratio: number; width: number; height: number } | null = null;
+    const onZoomKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && ["+", "-", "=", "0"].includes(e.key)) baseline = null;
+    };
     const devtoolsCheck = setInterval(() => {
       const threshold = 160;
-      if (window.outerWidth - window.innerWidth > threshold || window.outerHeight - window.innerHeight > threshold) {
+      const ratio = window.devicePixelRatio;
+      const width = window.outerWidth - window.innerWidth;
+      const height = window.outerHeight - window.innerHeight;
+      if (!baseline || baseline.ratio !== ratio) {
+        baseline = { ratio, width, height };
+        return;
+      }
+      baseline.width = Math.min(baseline.width, width);
+      baseline.height = Math.min(baseline.height, height);
+      if (width - baseline.width > threshold || height - baseline.height > threshold) {
         if (!devtoolsRef.current) { devtoolsRef.current = true; recordEvent("devtools_open"); }
       } else {
         devtoolsRef.current = false;
@@ -180,6 +195,7 @@ export function useCheatingDetection(
     document.addEventListener("contextmenu", onContextMenu);
     document.addEventListener("mousemove", onActivity);
     document.addEventListener("keydown", onActivity);
+    document.addEventListener("keydown", onZoomKey);
 
     resetInactivityTimer();
 
@@ -196,6 +212,7 @@ export function useCheatingDetection(
       document.removeEventListener("contextmenu", onContextMenu);
       document.removeEventListener("mousemove", onActivity);
       document.removeEventListener("keydown", onActivity);
+      document.removeEventListener("keydown", onZoomKey);
     };
   }, [active, recordEvent, suspendMedia, resumeMedia, resetInactivityTimer, sendPending, micStreamRef]);
 
