@@ -27,6 +27,7 @@ export function useCheatingDetection(
   const sendQueueRef = useRef<Promise<void>>(Promise.resolve());
   const activeRef = useRef(active);
   const sessionIdRef = useRef(sessionId);
+  const mutedRef = useRef(false);
   const blurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   activeRef.current = active;
@@ -165,6 +166,12 @@ export function useCheatingDetection(
       }
     }, 1000);
 
+    const micCheck = setInterval(() => {
+      const muted = !!micStreamRef?.current?.getAudioTracks().some((t) => t.readyState === "live" && t.muted);
+      if (muted && !mutedRef.current) recordEvent("mic_muted");
+      mutedRef.current = muted;
+    }, 2000);
+
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);
@@ -178,6 +185,7 @@ export function useCheatingDetection(
 
     return () => {
       clearInterval(devtoolsCheck);
+      clearInterval(micCheck);
       if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onBlur);
@@ -189,7 +197,7 @@ export function useCheatingDetection(
       document.removeEventListener("mousemove", onActivity);
       document.removeEventListener("keydown", onActivity);
     };
-  }, [active, recordEvent, suspendMedia, resumeMedia, resetInactivityTimer, sendPending]);
+  }, [active, recordEvent, suspendMedia, resumeMedia, resetInactivityTimer, sendPending, micStreamRef]);
 
   useEffect(() => {
     return () => { if (warningTimerRef.current) clearTimeout(warningTimerRef.current); };
