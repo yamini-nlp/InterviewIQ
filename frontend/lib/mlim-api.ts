@@ -7,6 +7,7 @@ import {
   MLIMComparison,
   MLIMExplanation,
 } from "@/types/mlim";
+import type { LayerEvent } from "@/lib/mlim-stream";
 
 const BASE = "/api/proxy";
 
@@ -54,27 +55,46 @@ export async function getMLIMSessionSummary(sessionId: string): Promise<MLIMSess
   return mlimGetFetch<MLIMSessionSummary>(`/api/mlim/session/${sessionId}/summary`);
 }
 
-async function mlimFetch<T>(path: string, body: unknown): Promise<T> {
+export async function streamMLIMAnalysis(
+  req: MLIMAnalyzeRequest,
+  onLayer: (event: LayerEvent) => void
+): Promise<MLIMAnalysis> {
   let res: Response;
   try {
-    res = await authorizedFetch(`${BASE}${path}`, {
+    res = await authorizedFetch(`${BASE}/api/mlim/analyze/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(req),
     });
-  } catch (e) {
+  } catch {
     throw new Error("Network error connecting to MLIM service");
   }
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "MLIM request failed" }));
-    throw new Error(err.detail || "MLIM request failed");
+  if (!res.ok || !res.body) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(typeof err.detail === "string" ? err.detail : "MLIM request failed");
   }
-  return res.json();
-}
 
-export async function runMLIMAnalysis(req: MLIMAnalyzeRequest): Promise<MLIMAnalysis> {
-  return mlimFetch<MLIMAnalysis>("/api/mlim/analyze", req);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop() ?? "";
+
+    for (const block of blocks) {
+      if (!block.startsWith("data: ")) continue;
+      const event = JSON.parse(block.slice(6));
+      if (event.type === "layer") onLayer(event as LayerEvent);
+      else if (event.type === "done") return event.analysis as MLIMAnalysis;
+      else if (event.type === "error") throw new Error(event.message || "MLIM analysis failed");
+    }
+
+    if (done) throw new Error("MLIM analysis ended before completing");
+  }
 }
 
 export async function getEscalations(): Promise<MLIMEscalation[]> {
@@ -97,4 +117,8 @@ export async function getMIComparison(sessionId: string): Promise<MLIMComparison
 
 export async function explainAnalysis(analysisId: string): Promise<MLIMExplanation> {
   return mlimGetFetch<MLIMExplanation>(`/api/mlim/analysis/${encodeURIComponent(analysisId)}/explain`);
+}
+
+export async function getUserMIComparison(): Promise<MLIMComparison> {
+  return mlimGetFetch<MLIMComparison>("/api/mlim/user/mi-comparison");
 }
