@@ -16,10 +16,24 @@ const nextConfig = {
     return config;
   },
   async rewrites() {
+    const proxied = [
+      "questions",
+      "evaluate",
+      "simulate",
+      "reports",
+      "mlim",
+      "integrity",
+      "sessions",
+      "privacy",
+    ];
     return [
+      ...proxied.map((segment) => ({
+        source: `/api/proxy/api/${segment}/:path*`,
+        destination: `${backendUrl}/api/${segment}/:path*`,
+      })),
       {
-        source: "/api/proxy/:path*",
-        destination: `${backendUrl}/:path*`,
+        source: "/api/proxy/api/auth/logout-all",
+        destination: `${backendUrl}/api/auth/logout-all`,
       },
     ];
   },
