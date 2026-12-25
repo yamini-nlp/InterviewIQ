@@ -26,6 +26,7 @@ import { ChevronRight, AlertTriangle, Keyboard, Mic, Volume2, VolumeX, SkipForwa
 type InputMode = "text" | "voice";
 
 const ANSWER_TIME_LIMIT_SECONDS = 120;
+const NO_ANSWER = "(No answer provided)";
 
 export default function Practice() {
   const router = useRouter();
@@ -107,6 +108,11 @@ export default function Practice() {
     setTimerActive(true);
   }, []);
 
+  useEffect(() => {
+    if (ttsEnabled || !avatarSpeaking) return;
+    handleAvatarEnd();
+  }, [ttsEnabled, avatarSpeaking, handleAvatarEnd]);
+
   const handleSubmit = useCallback(async (overrideAnswer?: string) => {
     const ans = overrideAnswer ?? answer;
     if (!ans.trim() || submittingRef.current || !session) return;
@@ -125,16 +131,18 @@ export default function Practice() {
       const fbText = `Score: ${fb.score} out of 10. ${spokenHighlights}`;
       speak(fbText.slice(0, 180));
 
-      mlim.analyze({ sessionId: session.session_id, questionId: current.id, questionText: current.text, answerText: ans, jobRole: session.job_role, faceSnapshot: faceData as Record<string, unknown> | null })
-        .then((mlimResult) => {
-          if (!mlimResult) {
-            toast({
-              title: "Analytics not captured",
-              description: "This answer's MLIM analysis couldn't be recorded, but your feedback is unaffected.",
-              variant: "warning",
-            });
-          }
-        });
+      if (ans !== NO_ANSWER) {
+        mlim.analyze({ sessionId: session.session_id, questionId: current.id, questionText: current.text, answerText: ans, jobRole: session.job_role, faceSnapshot: faceData as Record<string, unknown> | null })
+          .then((mlimResult) => {
+            if (!mlimResult) {
+              toast({
+                title: "Analytics not captured",
+                description: "This answer's MLIM analysis couldn't be recorded, but your feedback is unaffected.",
+                variant: "warning",
+              });
+            }
+          });
+      }
     } catch (e) {
       const message = e instanceof Error ? e.message : "Could not generate feedback.";
       setFeedbackError(message);
@@ -188,11 +196,11 @@ export default function Practice() {
   const handleTimeout = useCallback(() => {
     if (feedback || loading) return;
     if (answer.trim()) handleSubmit();
-    else handleSubmit("(No answer provided)");
+    else handleSubmit(NO_ANSWER);
   }, [feedback, loading, answer, handleSubmit]);
 
   const handleVoiceFinalize = useCallback((finalAnswer: string, _reason: FinalizeReason) => {
-    const ans = finalAnswer.trim() || "(No answer provided)";
+    const ans = finalAnswer.trim() || NO_ANSWER;
     handleSubmit(ans);
   }, [handleSubmit]);
 
@@ -265,28 +273,30 @@ export default function Practice() {
         </div>
       )}
 
-      <main className="flex-1 pt-16 flex lg:h-[calc(100vh-64px)] lg:overflow-hidden">
+      <main className="flex lg:flex-none lg:h-[calc(100vh-64px)] lg:overflow-hidden">
         <div className="flex w-full flex-col lg:h-full lg:flex-row">
           <div className="flex-1 flex flex-col p-3 gap-3 min-w-0">
-            <div className="relative flex-1 min-h-[240px] rounded-2xl overflow-hidden lg:min-h-0">
-              <VideoPanel
-                isSpeaking={voiceListening}
-                mlimAnalysis={mlim.latestAnalysis}
-                mlimAnalyzing={mlim.isAnalyzing}
-                onFaceData={setFaceData}
-                onFaceIssue={handleFaceIssue}
-                suspended={cheating.suspended}
-                streamRef={videoStreamRef}
+            <div className="relative flex-1 min-h-[360px] rounded-2xl overflow-hidden lg:min-h-[240px]">
+              <InterviewerAvatar
+                text={avatarText}
+                speaking={avatarSpeaking && !cheating.suspended}
+                onSpeakEnd={handleAvatarEnd}
+                thinking={loading && !avatarSpeaking}
+                listening={voiceListening && !avatarSpeaking}
               />
-              <div className="absolute top-2 right-2 w-32 h-24 rounded-xl overflow-hidden border border-neutral-200 shadow-2xl bg-neutral-100 z-20">
-                <InterviewerAvatar text={avatarText} speaking={avatarSpeaking && !cheating.suspended} onSpeakEnd={handleAvatarEnd} />
-                <div className="absolute bottom-0.5 left-1/2 -translate-x-1/2">
-                  <span className="text-[7px] text-white/80 bg-black/50 px-1 py-0.5 rounded font-mono">AI INTERVIEWER</span>
-                </div>
+              <div className="absolute bottom-2 right-2 w-32 h-24 sm:w-44 sm:h-32 rounded-xl overflow-hidden border border-white/30 shadow-2xl z-20">
+                <VideoPanel
+                  compact
+                  isSpeaking={voiceListening}
+                  onFaceData={setFaceData}
+                  onFaceIssue={handleFaceIssue}
+                  suspended={cheating.suspended}
+                  streamRef={videoStreamRef}
+                />
               </div>
               <button
                 onClick={() => setTtsEnabled((v) => !v)}
-                className={`absolute top-2 left-2 z-20 flex items-center gap-1 px-2 py-1 rounded-lg text-[8px] font-mono border backdrop-blur-sm transition-all active:scale-95 ${ttsEnabled ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-black/50 border-white/20 text-white/70"}`}
+                className="absolute top-2 left-2 z-20 flex items-center gap-1 px-2 py-1 rounded-lg text-[9px] font-mono border border-white/20 bg-black/60 text-white backdrop-blur-sm transition-all active:scale-95"
               >
                 {ttsEnabled ? <><Volume2 size={9} /> TTS ON</> : <><VolumeX size={9} /> TTS OFF</>}
               </button>
