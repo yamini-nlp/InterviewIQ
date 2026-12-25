@@ -38,9 +38,9 @@ export function TimerBar({ duration = 120, remaining: seconds, className }: Time
       <span
         className={cn(
           "font-mono text-sm min-w-[48px] tabular-nums transition-colors duration-500",
-          color === "success" && "text-success-400",
-          color === "warning" && "text-warning-400",
-          color === "error" && "text-error-400"
+          color === "success" && "text-success-600",
+          color === "warning" && "text-warning-600",
+          color === "error" && "text-error-600"
         )}
       >
         {mm}:{ss}
