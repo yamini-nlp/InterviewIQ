@@ -45,6 +45,7 @@ export interface ASLOutput {
   lexicon_sentiment: string;
   lexicon_confidence: number;
   lexicon_llm_disagreement: boolean;
+  model_available?: boolean;
 }
 
 export interface PELOutput {
@@ -64,6 +65,7 @@ export interface PELOutput {
   maxim_violations: Record<string, boolean>;
   gricean_implicature: string;
   pragmatic_context_label: string;
+  model_available?: boolean;
 }
 
 export interface GSTLOutput {
@@ -79,6 +81,7 @@ export interface GSTLOutput {
   hiring_readiness_signal: HiringReadinessSignal | null;
   belief_update_trace: Record<string, unknown>;
   goal_drift_kl_divergence: number;
+  model_available?: boolean;
 }
 
 export interface FeatureAttribution {
@@ -102,6 +105,7 @@ export interface IFLOutput {
   failure_mode_explanation: string | null;
   attributions: FeatureAttribution[];
   counterfactual: string;
+  model_available?: boolean;
 }
 
 export interface MLIMAnalysis {
@@ -116,29 +120,6 @@ export interface MLIMAnalysis {
   face_snapshot: Record<string, unknown> | null;
   voice_features: Record<string, unknown> | null;
   timestamp: string;
-}
-
-export interface InteractionEntry {
-  question: string;
-  answer: string;
-  score: number;
-  intent_label?: string;
-  timestamp?: string;
-}
-
-export interface GoalState {
-  dominant_goal: string;
-  goal_belief_distribution: Record<string, number>;
-  confidence_level: number;
-  goal_drift_detected: boolean;
-  session_trajectory: string;
-  engagement_level: number;
-  stress_indicators: number;
-  readiness_estimate: number;
-  recommended_system_action: string;
-  hiring_readiness_signal: HiringReadinessSignal | null;
-  belief_update_trace: Record<string, unknown>;
-  goal_drift_kl_divergence: number;
 }
 
 export interface MLIMSessionSummary {
