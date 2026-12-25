@@ -38,7 +38,7 @@ export default function Dashboard() {
 
   return (
     <div className="min-h-screen bg-neutral-50">
-      <main className="pt-24 pb-16 px-6 max-w-5xl mx-auto">
+      <div className="pt-8 pb-16 px-6 max-w-5xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <div>
             <h1 className="font-display text-3xl font-bold">Dashboard</h1>
@@ -62,7 +62,7 @@ export default function Dashboard() {
             {sessions.map((s) => <SessionCard key={s.id} session={s} />)}
           </div>
         )}
-      </main>
+      </div>
     </div>
   );
 }
