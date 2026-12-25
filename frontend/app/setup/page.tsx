@@ -17,6 +17,7 @@ export default function Setup() {
   const router = useRouter();
   const [jobRole, setJobRole] = useState("");
   const [jobDescription, setJobDescription] = useState("");
+  const [resumeText, setResumeText] = useState("");
   const [mode, setMode] = useState<"practice" | "simulation">("practice");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -25,7 +26,7 @@ export default function Setup() {
     if (!jobRole || !jobDescription.trim()) { setError("Please fill in all fields."); return; }
     setLoading(true); setError("");
     try {
-      const data = await generateQuestions({ job_role: jobRole, job_description: jobDescription, mode });
+      const data = await generateQuestions({ job_role: jobRole, job_description: jobDescription, resume_text: resumeText.trim() || undefined, mode });
       saveSession({ session_id: data.session_id, questions: data.questions, mode, job_role: jobRole, job_description: jobDescription });
       router.push(mode === "practice" ? "/practice" : "/simulation");
     } catch (e: any) {
@@ -37,7 +38,7 @@ export default function Setup() {
 
   return (
     <div className="min-h-screen bg-neutral-50">
-      <main className="pt-24 pb-16 px-6 max-w-3xl mx-auto">
+      <div className="pt-8 pb-16 px-6 max-w-3xl mx-auto">
         <div className="mb-10">
           <h1 className="font-display text-4xl font-bold mb-2">Setup Interview</h1>
           <p className="text-neutral-500">Configure your session and let AI generate tailored questions.</p>
@@ -69,14 +70,19 @@ export default function Setup() {
           <Card>
             <CardHeader><CardTitle>Job Description</CardTitle></CardHeader>
             <textarea placeholder="Paste the job description here..." value={jobDescription} onChange={(e) => setJobDescription(e.target.value)}
-              rows={6} className="w-full border border-neutral-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-accent/40 placeholder-neutral-400 resize-none" />
+              rows={6} maxLength={10000} className="w-full border border-neutral-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-accent/40 placeholder-neutral-400 resize-none" />
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>Resume (optional)</CardTitle></CardHeader>
+            <textarea placeholder="Paste your resume text to get questions based on your experience..." value={resumeText} onChange={(e) => setResumeText(e.target.value)}
+              rows={5} maxLength={5000} className="w-full border border-neutral-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-accent/40 placeholder-neutral-400 resize-none" />
           </Card>
           {error && <p className="text-sm text-error-500 bg-error-500/10 border border-error-500/20 px-4 py-2.5 rounded-xl">{error}</p>}
           <Button size="lg" className="w-full" onClick={handleStart} disabled={loading}>
             {loading ? <><Loader2 size={16} className="animate-spin" /> Generating Questions...</> : <>Start Interview <ChevronRight size={16} /></>}
           </Button>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
