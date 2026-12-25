@@ -35,6 +35,7 @@ _DUMMY_PASSWORD_HASH = hash_password("placeholder-password-for-timing")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_EMAIL_LENGTH = 254
 MAX_NAME_LENGTH = 100
+MAX_PASSWORD_BYTES = 72
 
 
 def _cookie_settings() -> tuple[bool, str]:
@@ -74,6 +75,8 @@ def clear_auth_cookies(response: Response) -> None:
 def validate_password(password: str) -> None:
     if len(password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=400, detail="Password must be at most 72 bytes")
     if not re.search(r"[A-Z]", password):
         raise HTTPException(status_code=400, detail="Password must contain at least one uppercase letter")
     if not re.search(r"[0-9]", password):
