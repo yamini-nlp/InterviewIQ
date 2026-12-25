@@ -5,6 +5,10 @@ import { usePathname } from "next/navigation";
 import { ChevronRight, Home } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+const SEGMENT_HREF_OVERRIDES: Record<string, string> = {
+  "/report": "/dashboard",
+};
+
 const SEGMENT_LABELS: Record<string, string> = {
   dashboard: "Dashboard",
   mlim: "MLIM Insights",
@@ -36,10 +40,13 @@ export function Breadcrumbs({ className }: { className?: string }) {
   if (!pathname || pathname === "/") return null;
 
   const segments = pathname.split("/").filter(Boolean);
-  const crumbs: Crumb[] = segments.map((segment, index) => ({
-    label: labelForSegment(segment),
-    href: `/${segments.slice(0, index + 1).join("/")}`,
-  }));
+  const crumbs: Crumb[] = segments.map((segment, index) => {
+    const path = `/${segments.slice(0, index + 1).join("/")}`;
+    return {
+      label: labelForSegment(segment),
+      href: SEGMENT_HREF_OVERRIDES[path] ?? path,
+    };
+  });
 
   return (
     <nav aria-label="Breadcrumb" className={cn("min-w-0", className)}>
