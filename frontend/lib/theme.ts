@@ -28,7 +28,3 @@ export function setTheme(theme: Theme): void {
   writeCookie(COOKIE_NAME, theme);
   applyThemeClass(theme);
 }
-
-export function initTheme(): void {
-  applyThemeClass(getTheme());
-}
