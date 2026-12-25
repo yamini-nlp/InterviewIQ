@@ -166,3 +166,27 @@ export interface MLIMAnalyzeRequest {
   face_snapshot: Record<string, unknown> | null;
   voice_features: Record<string, unknown> | null;
 }
+
+export interface MLIMEscalation {
+  id: string;
+  session_id: string;
+  reason: string;
+  intent_label: string;
+  entropy: number;
+  stress_indicators: number;
+  status: string;
+  created_at: string;
+}
+
+export interface MLIMComparison {
+  mi_sentiment_only: number;
+  mi_full_signal: number;
+  mlim_strictly_more_informative: boolean;
+  sample_size: number;
+}
+
+export interface MLIMExplanation {
+  analysis_id: string;
+  attributions: FeatureAttribution[];
+  counterfactual: string;
+}
