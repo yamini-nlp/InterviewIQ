@@ -12,5 +12,10 @@ export function useCountdown(duration: number, running: boolean) {
 
   const reset = useCallback(() => setSecondsLeft(duration), [duration]);
 
-  return { secondsLeft, reset };
+  const restore = useCallback(
+    (seconds: number) => setSecondsLeft(Math.min(duration, Math.max(0, Math.round(seconds)))),
+    [duration]
+  );
+
+  return { secondsLeft, reset, restore };
 }
