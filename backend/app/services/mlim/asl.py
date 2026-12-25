@@ -48,6 +48,8 @@ POLARITY_LEXICON: Dict[str, float] = {
 }
 
 _TOKEN_RE = re.compile(r"[a-z']+")
+_CLAUSE_RE = re.compile(r"[.!?;,\n]+")
+VALID_SENTIMENTS = ("positive", "negative", "neutral")
 
 
 def _tokenize(text: str):
@@ -59,34 +61,35 @@ def _is_negation(token: str) -> bool:
 
 
 def lexicon_pass(text: str) -> Tuple[str, float, float]:
-    tokens = _tokenize(text)
-    if not tokens:
+    clauses = [c for c in (_tokenize(part) for part in _CLAUSE_RE.split(text)) if c]
+    if not clauses:
         return "neutral", 0.2, 0.0
 
     raw_score = 0.0
     matched = 0
 
-    for idx, token in enumerate(tokens):
-        base = POLARITY_LEXICON.get(token)
-        if base is None:
-            continue
+    for tokens in clauses:
+        for idx, token in enumerate(tokens):
+            base = POLARITY_LEXICON.get(token)
+            if base is None:
+                continue
 
-        window = tokens[max(0, idx - 3):idx]
-        negate = any(_is_negation(w) for w in window)
+            window = tokens[max(0, idx - 3):idx]
+            negate = any(_is_negation(w) for w in window)
 
-        intensity = 1.0
-        for w in window:
-            if w in INTENSIFIERS:
-                intensity *= INTENSIFIERS[w]
-            elif w in DAMPENERS:
-                intensity *= DAMPENERS[w]
+            intensity = 1.0
+            for w in window:
+                if w in INTENSIFIERS:
+                    intensity *= INTENSIFIERS[w]
+                elif w in DAMPENERS:
+                    intensity *= DAMPENERS[w]
 
-        word_score = base * intensity
-        if negate:
-            word_score = -word_score * 0.74
+            word_score = base * intensity
+            if negate:
+                word_score = -word_score * 0.74
 
-        raw_score += word_score
-        matched += 1
+            raw_score += word_score
+            matched += 1
 
     if matched == 0:
         return "neutral", 0.25, 0.0
@@ -122,8 +125,9 @@ def _build_llm_prompt(
     face_str = ""
     if face_snapshot:
         dominant = face_snapshot.get("dominantExpression", "neutral")
-        confidence = _safe_float(face_snapshot.get("confidence", 0))
-        face_str = f"\nFacial expression data: dominant={delimit(dominant)} (confidence={confidence:.2f})"
+        expressions = face_snapshot.get("expressions")
+        probability = _safe_float(expressions.get(str(dominant), 0)) if isinstance(expressions, dict) else 0.0
+        face_str = f"\nFacial expression data (weak signal): dominant={delimit(dominant)} (probability={probability:.2f})"
 
     voice_str = ""
     if voice_features:
@@ -190,7 +194,9 @@ async def _compute_asl_impl(
         )
         data = await call_groq_json(prompt, model=FAST_MODEL)
 
-        llm_sentiment = data.get("sentiment", "neutral")
+        llm_sentiment = str(data.get("sentiment", "")).strip().lower()
+        if llm_sentiment not in VALID_SENTIMENTS:
+            llm_sentiment = lexicon_sentiment
         sentiment_confidence = max(0.0, min(1.0, _safe_float(data.get("sentiment_confidence", 0.5), 0.5)))
         valence = max(-1.0, min(1.0, _safe_float(data.get("valence", 0.0), 0.0)))
         arousal = max(0.0, min(1.0, _safe_float(data.get("arousal", 0.5), 0.5)))
