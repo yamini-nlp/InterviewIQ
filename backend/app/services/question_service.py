@@ -40,7 +40,8 @@ def _coerce_difficulty(raw: str) -> DifficultyLevel:
 
 async def generate_questions(job_role: str, job_description: str, resume_text: Optional[str] = None, num_technical: int = 4, num_behavioral: int = 3, num_scenario: int = 3) -> List[Question]:
     prompt = build_question_gen_prompt(job_role, job_description, resume_text, num_technical, num_behavioral, num_scenario)
-    data = await call_groq_json(prompt, max_tokens=3000)
+    total = num_technical + num_behavioral + num_scenario
+    data = await call_groq_json(prompt, max_tokens=max(3000, 1000 + total * 250))
     questions = []
     for i, q in enumerate(data.get("questions", [])):
         text = q.get("text")
@@ -48,7 +49,7 @@ async def generate_questions(job_role: str, job_description: str, resume_text: O
             logger.warning(f"Skipping question {i} with no text: {q}")
             continue
         questions.append(Question(
-            id=q.get("id", f"q{i+1}"),
+            id=f"q{i+1}",
             text=text,
             category=_coerce_category(q.get("category", "technical")),
             difficulty=_coerce_difficulty(q.get("difficulty", "medium")),
