@@ -17,8 +17,8 @@ async def run_asl(
     return await compute_asl(utterance, face_snapshot, voice_features)
 
 
-async def run_pel(utterance: str, context: List[str], asl: ASLOutput) -> PELOutput:
-    return await compute_pel(utterance, context, asl)
+async def run_pel(utterance: str, context: List[str], asl: ASLOutput, question_text: str = "") -> PELOutput:
+    return await compute_pel(utterance, context, asl, question_text)
 
 
 async def run_gstl(
@@ -76,7 +76,7 @@ async def run_mlim_pipeline(
     belief_history: Optional[List[Dict[str, float]]] = None,
 ) -> MLIMAnalysis:
     asl = await run_asl(utterance, face_snapshot, voice_features)
-    pel = await run_pel(utterance, context_utterances, asl)
+    pel = await run_pel(utterance, context_utterances, asl, question_text)
 
     gstl = await run_gstl(
         utterance=utterance,
