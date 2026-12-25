@@ -1,8 +1,10 @@
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from contextlib import asynccontextmanager
+import asyncio
+import hmac
 import time
 import uuid
 import logging
@@ -16,6 +18,7 @@ from app.routers import questions, evaluate, simulate, reports, integrity
 from app.routers import mlim, stream, privacy
 from app.auth.router import router as auth_router
 from app.config import settings
+from app.services.retention_service import retention_loop
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -29,12 +32,23 @@ async def lifespan(app: FastAPI):
     await connect_db()
     start_reconnect_if_needed()
     await connect_redis()
+    retention_task = asyncio.create_task(retention_loop())
     yield
+    retention_task.cancel()
     await close_db()
     await close_redis()
 
 
-app = FastAPI(title="InterviewIQ API", version=_APP_VERSION, lifespan=lifespan)
+_IS_DEVELOPMENT = settings.environment == "development"
+
+app = FastAPI(
+    title="InterviewIQ API",
+    version=_APP_VERSION,
+    lifespan=lifespan,
+    docs_url="/docs" if _IS_DEVELOPMENT else None,
+    redoc_url="/redoc" if _IS_DEVELOPMENT else None,
+    openapi_url="/openapi.json" if _IS_DEVELOPMENT else None,
+)
 
 register_exception_handlers(app)
 
@@ -70,7 +84,7 @@ async def request_context_middleware(request: Request, call_next):
     finally:
         duration = time.perf_counter() - start_time
         route = request.scope.get("route")
-        route_path = route.path if route is not None else request.url.path
+        route_path = route.path if route is not None else "unmatched"
         try:
             metrics.record_request(request.method, route_path, status_code, duration)
         except Exception:
@@ -103,7 +117,14 @@ app.include_router(privacy.router)
 
 if settings.metrics_enabled:
     @app.get("/metrics")
-    async def get_metrics():
+    async def get_metrics(request: Request):
+        if settings.metrics_token:
+            supplied = request.headers.get("authorization", "")
+            expected = f"Bearer {settings.metrics_token}"
+            if not hmac.compare_digest(supplied.encode(), expected.encode()):
+                return PlainTextResponse("Not found", status_code=404)
+        elif not _IS_DEVELOPMENT:
+            return PlainTextResponse("Not found", status_code=404)
         return PlainTextResponse(
             metrics.render_prometheus_text(),
             media_type="text/plain; version=0.0.4; charset=utf-8",
@@ -126,3 +147,21 @@ async def health():
         "groq_configured": groq_configured,
         "uptime_seconds": round(uptime_seconds, 3),
     }
+
+
+@app.get("/ready")
+async def ready():
+    from app.database import get_db
+
+    db = get_db()
+    db_ok = False
+    if db is not None:
+        try:
+            await asyncio.wait_for(db.command("ping"), timeout=2.0)
+            db_ok = True
+        except Exception as e:
+            logger.warning(f"Readiness check failed: {e}")
+    return JSONResponse(
+        status_code=200 if db_ok else 503,
+        content={"status": "ready" if db_ok else "unavailable", "db": db_ok},
+    )
