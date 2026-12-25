@@ -15,6 +15,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/questions", tags=["questions"])
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
+UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+
+async def _read_limited(upload: UploadFile, limit: int) -> bytes:
+    buffer = bytearray()
+    while True:
+        chunk = await upload.read(UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            return bytes(buffer)
+        buffer.extend(chunk)
+        if len(buffer) > limit:
+            raise HTTPException(status_code=413, detail="Audio file is too large")
 
 
 @router.post("/generate")
@@ -74,11 +86,9 @@ async def generate(request: GenerateQuestionsRequest, current_user: dict = Depen
 @router.post("/transcribe")
 async def transcribe(audio: UploadFile = File(...), current_user: dict = Depends(llm_limit("transcribe", 15))):
     try:
-        audio_bytes = await audio.read()
+        audio_bytes = await _read_limited(audio, MAX_AUDIO_BYTES)
         if not audio_bytes:
             raise HTTPException(status_code=400, detail="Empty audio upload")
-        if len(audio_bytes) > MAX_AUDIO_BYTES:
-            raise HTTPException(status_code=413, detail="Audio file is too large")
         content_type = (audio.content_type or "audio/webm").split(";")[0].strip() or "audio/webm"
         text = await transcribe_audio(audio_bytes, audio.filename or "audio.webm", content_type)
         return {"transcript": text}
