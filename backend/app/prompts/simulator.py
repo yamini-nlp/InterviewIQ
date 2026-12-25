@@ -1,6 +1,3 @@
-## `backend/app/prompts/simulator.py`
-
-```python
 from app.prompts.safety import USER_TEXT_NOTICE, delimit
 
 INTERVIEWER_STYLES = ("professional", "friendly", "strict")
