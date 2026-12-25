@@ -6,6 +6,7 @@ from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.models.mlim import ASLOutput, PELOutput, SpeechActType, SpeechActRoleScore
 from app.core import metrics
+from app.services.mlim.coerce import clamp, safe_bool, safe_dict, safe_float, safe_text
 
 logger = logging.getLogger(__name__)
 
@@ -16,13 +17,6 @@ INVERSION_MIN_VALENCE = 0.1
 LITERAL_POLARITY = {"positive": 1.0, "negative": -1.0}
 
 _VALID_ACTS = {act.value for act in SpeechActType}
-
-
-def _safe_float(value, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _build_context_str(context: List[str]) -> str:
@@ -94,29 +88,29 @@ Respond ONLY in this exact JSON format:
 
 def _parse_concurrent_speech_acts(raw: List[dict]) -> List[SpeechActRoleScore]:
     parsed: List[SpeechActRoleScore] = []
-    if not raw:
+    if not isinstance(raw, list):
         return parsed
 
     for entry in raw:
         if not isinstance(entry, dict):
             continue
-        act = entry.get("act")
-        if act not in _VALID_ACTS:
+        act = str(entry.get("act", "")).strip().lower()
+        if act not in _VALID_ACTS or any(score.act.value == act for score in parsed):
             continue
-        confidence = max(0.0, min(1.0, _safe_float(entry.get("confidence", 0.5), 0.5)))
+        confidence = max(0.0, min(1.0, safe_float(entry.get("confidence", 0.5), 0.5)))
         parsed.append(SpeechActRoleScore(act=SpeechActType(act), confidence=confidence))
 
     return parsed
 
 
 def _normalize_maxim_violations(raw: Optional[dict]) -> dict:
-    raw = raw or {}
-    return {key: bool(raw.get(key, False)) for key in MAXIM_KEYS}
+    raw = safe_dict(raw)
+    return {key: safe_bool(raw.get(key, False)) for key in MAXIM_KEYS}
 
 
 def detect_pragmatic_inversion(asl: ASLOutput, pel_raw: dict) -> bool:
     literal_valence = LITERAL_POLARITY.get(asl.lexicon_sentiment, asl.valence)
-    pragmatic_valence = _safe_float(pel_raw.get("pragmatic_valence", 0.0))
+    pragmatic_valence = clamp(pel_raw.get("pragmatic_valence"), -1.0, 1.0, 0.0)
 
     if abs(literal_valence) < INVERSION_MIN_VALENCE or abs(pragmatic_valence) < INVERSION_MIN_VALENCE:
         return False
@@ -146,7 +140,7 @@ async def _compute_pel_impl(utterance: str, context: List[str], asl: ASLOutput, 
         primary = ranked[0]
         secondary = [s.act.value for s in ranked[1:]]
 
-        ilf = data.get("illocutionary_force_features", {})
+        ilf = safe_dict(data.get("illocutionary_force_features"))
         maxim_violations = _normalize_maxim_violations(data.get("maxim_violations"))
         pragmatic_inversion = detect_pragmatic_inversion(asl, data)
 
@@ -155,18 +149,18 @@ async def _compute_pel_impl(utterance: str, context: List[str], asl: ASLOutput, 
             speech_act_confidence=primary.confidence,
             secondary_speech_acts=secondary,
             concurrent_speech_acts=concurrent_speech_acts,
-            is_interrogative=bool(data.get("is_interrogative", False)),
-            sarcasm_detected=bool(data.get("sarcasm_detected", False)),
+            is_interrogative=safe_bool(data.get("is_interrogative", False)),
+            sarcasm_detected=safe_bool(data.get("sarcasm_detected", False)),
             pragmatic_inversion=pragmatic_inversion,
-            is_requesting_challenge=bool(ilf.get("is_requesting_challenge", False)),
-            is_expressing_frustration=bool(ilf.get("is_expressing_frustration", False)),
-            is_signaling_confusion=bool(ilf.get("is_signaling_confusion", False)),
-            is_face_saving=bool(ilf.get("is_face_saving", False)),
-            is_seeking_validation=bool(ilf.get("is_seeking_validation", False)),
-            is_committing_to_retry=bool(ilf.get("is_committing_to_retry", False)),
+            is_requesting_challenge=safe_bool(ilf.get("is_requesting_challenge", False)),
+            is_expressing_frustration=safe_bool(ilf.get("is_expressing_frustration", False)),
+            is_signaling_confusion=safe_bool(ilf.get("is_signaling_confusion", False)),
+            is_face_saving=safe_bool(ilf.get("is_face_saving", False)),
+            is_seeking_validation=safe_bool(ilf.get("is_seeking_validation", False)),
+            is_committing_to_retry=safe_bool(ilf.get("is_committing_to_retry", False)),
             maxim_violations=maxim_violations,
-            gricean_implicature=data.get("gricean_implicature", ""),
-            pragmatic_context_label=data.get("pragmatic_context_label", ""),
+            gricean_implicature=safe_text(data.get("gricean_implicature")),
+            pragmatic_context_label=safe_text(data.get("pragmatic_context_label"), 120),
         )
     except Exception as e:
         logger.warning(f"PEL LLM pass failed, falling back to default result: {e}")
@@ -188,4 +182,5 @@ async def _compute_pel_impl(utterance: str, context: List[str], asl: ASLOutput, 
             maxim_violations=_normalize_maxim_violations(None),
             gricean_implicature="",
             pragmatic_context_label="",
+            model_available=False,
         )
