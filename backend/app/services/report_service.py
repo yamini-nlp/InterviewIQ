@@ -130,7 +130,13 @@ Scoring guide for hiring_recommendation:
 - Maybe: overall score 5.0 to 6.9, some significant gaps
 - No Hire: overall score below 5.0 or critical knowledge gaps for the role"""
 
-    ai_data = await call_groq_json(prompt, max_tokens=1600)
+    try:
+        ai_data = await call_groq_json(prompt, max_tokens=4096)
+    except Exception as e:
+        logger.warning(f"Narrative analysis failed for session {session.id}, returning scores only: {e}")
+        report.overall_sentiment = dominant_sentiment
+        report.overall_intent = dominant_intent
+        return report
 
     hiring_rec = ai_data.get("hiring_recommendation", "Maybe")
     valid_recs = {"Strong Hire", "Hire", "Maybe", "No Hire"}
