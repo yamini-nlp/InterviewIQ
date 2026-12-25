@@ -19,7 +19,7 @@ async def require_owned_session(db, session_id: str, user_id: str) -> dict:
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     if session.get("user_id") != user_id:
-        raise HTTPException(status_code=403, detail="Access denied")
+        raise HTTPException(status_code=404, detail="Session not found")
     return session
 
 
