@@ -18,19 +18,21 @@ export async function streamInterviewerResponse(
     clarificationPrompt?: string;
   }
 ): Promise<void> {
-  const params = new URLSearchParams({
-    question_index: String(questionIndex),
-    interviewer_style: options?.interviewerStyle ?? "professional",
-    mlim_modifier: options?.mlimModifier ?? "",
-    clarification_prompt: options?.clarificationPrompt ?? "",
-  });
-
-  const url = `${BASE}/api/sessions/${sessionId}/stream?${params.toString()}`;
+  const url = `${BASE}/api/sessions/${encodeURIComponent(sessionId)}/stream`;
 
   let response: Response;
   try {
-    response = await authorizedFetch(url, { method: "GET" });
-  } catch (e) {
+    response = await authorizedFetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question_index: questionIndex,
+        interviewer_style: options?.interviewerStyle ?? "professional",
+        mlim_modifier: options?.mlimModifier ?? "",
+        clarification_prompt: options?.clarificationPrompt ?? "",
+      }),
+    });
+  } catch {
     callbacks.onError("Network error connecting to stream");
     return;
   }
