@@ -93,7 +93,7 @@ async def policy_summary():
             "goal_state_beliefs": "Modeled goal-belief distributions, session trajectory, engagement level, and stress indicators derived from your responses.",
             "affective_signals": "Sentiment, valence, arousal, and affective-masking indicators derived from your utterances, plus optional face or voice features if you choose to provide them.",
         },
-        "retention_period": "Session records are retained for 90 days from creation and are then automatically deleted, in line with the platform's data minimization policy.",
+        "retention_period": "Session records are retained for 90 days from creation. Sessions are then deleted automatically, and their reports, analyses, escalations and integrity events are removed by a purge that runs hourly, in line with the platform's data minimization policy.",
         "purpose_limitation": "Data collected through the Multi-Layer Intent Modeling (MLIM) system is used exclusively to provide interview coaching feedback and improve the accuracy of intent interpretation for your own sessions. It is not used for unrelated purposes.",
         "user_rights": "You may export a copy of all data associated with your account at any time via GET /api/privacy/export, and may permanently delete your account and all associated data via DELETE /api/privacy/account.",
     }
