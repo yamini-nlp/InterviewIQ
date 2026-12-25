@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, status, Request, Response, Depends
+from fastapi import APIRouter, HTTPException, Request, Response, Depends
 from pydantic import BaseModel, Field
 from app.database import get_db
 from app.auth.service import (
@@ -11,9 +11,9 @@ from app.auth.service import (
 from app.auth.dependencies import get_current_user
 from app.core.rate_limiter import check_rate_limit
 from app.core.logging_config import set_user_id
+from app.core.login_throttle import clear_failures, ensure_not_locked, record_failure, throttle_key
 from app.config import settings
 from datetime import datetime, timezone, timedelta
-from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 import hmac
 import ipaddress
@@ -29,6 +29,8 @@ ACCESS_COOKIE = "iq_access_token"
 REFRESH_COOKIE = "iq_refresh_token"
 
 GENERIC_INVALID_CREDENTIALS_MESSAGE = "Invalid credentials"
+GENERIC_REGISTRATION_FAILURE_MESSAGE = "Unable to create an account with these details"
+_DUMMY_PASSWORD_HASH = hash_password("placeholder-password-for-timing")
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_EMAIL_LENGTH = 254
@@ -76,21 +78,6 @@ def validate_password(password: str) -> None:
         raise HTTPException(status_code=400, detail="Password must contain at least one uppercase letter")
     if not re.search(r"[0-9]", password):
         raise HTTPException(status_code=400, detail="Password must contain at least one number")
-
-
-def _parse_locked_until(locked_until) -> "datetime | None":
-    if not locked_until:
-        return None
-    if isinstance(locked_until, datetime):
-        dt = locked_until
-    else:
-        try:
-            dt = datetime.fromisoformat(str(locked_until))
-        except ValueError:
-            return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 def _valid_ip(value: str) -> "str | None":
@@ -146,9 +133,10 @@ async def register(req: RegisterRequest, request: Request, response: Response):
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
+    password_hash = hash_password(req.password)
     existing = await db.users.find_one({"email": email})
     if existing:
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail=GENERIC_REGISTRATION_FAILURE_MESSAGE)
     user_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     try:
@@ -157,15 +145,13 @@ async def register(req: RegisterRequest, request: Request, response: Response):
                 "id": user_id,
                 "email": email,
                 "name": name,
-                "password_hash": hash_password(req.password),
+                "password_hash": password_hash,
                 "created_at": now,
                 "last_login": None,
-                "failed_attempts": 0,
-                "locked_until": None,
             }
         )
     except DuplicateKeyError:
-        raise HTTPException(status_code=400, detail="Email already registered")
+        raise HTTPException(status_code=400, detail=GENERIC_REGISTRATION_FAILURE_MESSAGE)
     access = create_access_token(user_id)
     refresh, jti = create_refresh_token(user_id)
     expire_at = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
@@ -174,7 +160,6 @@ async def register(req: RegisterRequest, request: Request, response: Response):
     )
     set_auth_cookies(response, access, refresh)
     return {
-        "access_token": access,
         "user": {
             "id": user_id,
             "email": email,
@@ -194,48 +179,23 @@ async def login(req: LoginRequest, request: Request, response: Response):
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
-    user = await db.users.find_one({"email": req.email.lower().strip()})
+    email = req.email.lower().strip()
+    key = throttle_key(client_ip, email)
+    await ensure_not_locked(db, key)
+    user = await db.users.find_one({"email": email})
+    password_hash = user["password_hash"] if user else _DUMMY_PASSWORD_HASH
+    password_ok = verify_password(req.password, password_hash)
 
-    if user:
-        locked_until_dt = _parse_locked_until(user.get("locked_until"))
-        if locked_until_dt and locked_until_dt > datetime.now(timezone.utc):
-            remaining_seconds = int((locked_until_dt - datetime.now(timezone.utc)).total_seconds())
-            remaining_minutes = max(1, (remaining_seconds + 59) // 60)
-            logger.warning(
-                "Login blocked: account temporarily locked",
-                extra={"locked_user_id": user["id"]},
-            )
-            raise HTTPException(
-                status_code=status.HTTP_423_LOCKED,
-                detail=f"Account temporarily locked due to too many failed login attempts. Try again in {remaining_minutes} minute(s).",
-            )
-
-    if not user or not verify_password(req.password, user["password_hash"]):
-        if user:
-            updated_user = await db.users.find_one_and_update(
-                {"id": user["id"]},
-                {"$inc": {"failed_attempts": 1}},
-                return_document=ReturnDocument.AFTER,
-            )
-            new_failed_attempts = int((updated_user or {}).get("failed_attempts") or 0)
-            if new_failed_attempts >= settings.account_lockout_threshold:
-                lockout_until = datetime.now(timezone.utc) + timedelta(
-                    minutes=settings.account_lockout_duration_minutes
-                )
-                await db.users.update_one(
-                    {"id": user["id"]},
-                    {"$set": {"locked_until": lockout_until.isoformat()}},
-                )
-                logger.warning(
-                    "Account locked after repeated failed login attempts",
-                    extra={"locked_user_id": user["id"]},
-                )
+    if not user or not password_ok:
+        await record_failure(db, key)
+        logger.warning("Failed login attempt")
         raise HTTPException(status_code=401, detail=GENERIC_INVALID_CREDENTIALS_MESSAGE)
 
+    await clear_failures(db, key)
     now = datetime.now(timezone.utc).isoformat()
     await db.users.update_one(
         {"id": user["id"]},
-        {"$set": {"last_login": now, "failed_attempts": 0, "locked_until": None}},
+        {"$set": {"last_login": now}},
     )
     access = create_access_token(user["id"])
     refresh, jti = create_refresh_token(user["id"])
@@ -245,7 +205,6 @@ async def login(req: LoginRequest, request: Request, response: Response):
     )
     set_auth_cookies(response, access, refresh)
     return {
-        "access_token": access,
         "user": {
             "id": user["id"],
             "email": user["email"],
@@ -286,7 +245,7 @@ async def refresh(request: Request, response: Response):
         {"jti": new_jti, "user_id": payload["sub"], "expires_at": expire_at}
     )
     set_auth_cookies(response, new_access, new_refresh)
-    return {"access_token": new_access}
+    return {"message": "Session refreshed"}
 
 @router.get("/me")
 async def me(current_user: dict = Depends(get_current_user)):
