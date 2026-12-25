@@ -131,12 +131,10 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
       canvas.width = video.videoWidth || canvas.offsetWidth;
       canvas.height = video.videoHeight || canvas.offsetHeight;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.save();
-      ctx.scale(-1, 1);
-      ctx.translate(-canvas.width, 0);
 
       if (detection) {
-        const { box } = detection.detection;
+        const raw = detection.detection.box;
+        const box = { x: canvas.width - raw.x - raw.width, y: raw.y, width: raw.width, height: raw.height };
         const rawExprs = detection.expressions as Record<string, number>;
 
         for (const key of EXPRESSION_KEYS) {
@@ -183,7 +181,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
           lastEmitRef.current = now;
           const stableExpressions = EXPRESSION_KEYS.reduce((acc, k) => ({ ...acc, [k]: smoothedRef.current[k] }), {} as Record<string, number>);
           const fd: FaceDetectionData = {
-            x: Math.round(canvas.width - box.x - box.width),
+            x: Math.round(box.x),
             y: Math.round(box.y),
             width: Math.round(box.width),
             height: Math.round(box.height),
@@ -202,7 +200,6 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
           onFaceDataRef.current?.(null);
         }
       }
-      ctx.restore();
       animRef.current = requestAnimationFrame(detect);
     };
     detect();
@@ -215,7 +212,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
   return (
     <div className="relative rounded-2xl overflow-hidden bg-night-800 border border-white/5 shadow-lg w-full h-full">
       <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover scale-x-[-1]" />
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" style={{ transform: "none" }} />
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full object-cover pointer-events-none" />
 
       <span className="sr-only" role="status" aria-live="polite">{recAnnouncement}</span>
 
@@ -223,7 +220,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
         <div className="absolute inset-0 bg-night-900/95 flex flex-col items-center justify-center gap-3 z-20">
           <PauseCircle size={36} className="text-error-400" />
           <p className="text-sm text-error-400 font-mono font-bold">CAMERA & MIC DISABLED</p>
-          <p className="text-xs text-neutral-500 font-mono">Tab switch flagged — return to window to resume</p>
+          <p className="text-xs text-white/70 font-mono">Tab switch flagged — return to window to resume</p>
         </div>
       )}
 
@@ -243,7 +240,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
             icon={VideoOff}
             title="Starting camera..."
             description="Waiting for camera access"
-            className="text-white [&_h3]:text-white [&_p]:text-neutral-400"
+            className="text-white [&_h3]:text-white [&_p]:text-white/70"
           />
         </div>
       )}
@@ -271,7 +268,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
       {faceData && !suspended && (
         <div className="absolute top-9 left-2 bg-black/60 backdrop-blur-sm px-1.5 py-0.5 rounded border border-white/10">
           <span className="text-[9px] font-bold font-mono uppercase" style={{ color: ec(faceData.dominantExpression) }}>{faceData.dominantExpression}</span>
-          <span className="text-[8px] text-neutral-500 font-mono ml-1">{(faceData.confidence * 100).toFixed(0)}%</span>
+          <span className="text-[8px] text-white/70 font-mono ml-1">{(faceData.confidence * 100).toFixed(0)}%</span>
         </div>
       )}
 
@@ -284,7 +281,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
               { l: "READINESS", v: `${(mlimAnalysis.gstl.readiness_estimate * 100).toFixed(0)}%`, c: "#10b981" },
             ].map((x) => (
               <div key={x.l} className="text-center">
-                <p className="text-[7px] text-neutral-500 font-mono">{x.l}</p>
+                <p className="text-[7px] text-white/70 font-mono">{x.l}</p>
                 <p className="text-[10px] font-bold font-mono" style={{ color: x.c }}>{x.v}</p>
               </div>
             ))}
@@ -297,7 +294,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
       )}
 
       <div className="absolute bottom-1.5 left-2 z-10">
-        <span className="text-[8px] text-neutral-400 bg-black/50 px-1 py-0.5 rounded font-mono border border-white/10">YOU</span>
+        <span className="text-[8px] text-white/80 bg-black/50 px-1 py-0.5 rounded font-mono border border-white/10">YOU</span>
       </div>
       {isSpeaking && !suspended && (
         <div className="absolute bottom-1.5 right-2 z-10 flex items-center gap-1 bg-primary-500/20 border border-primary-500/30 px-1.5 py-0.5 rounded backdrop-blur-sm">
