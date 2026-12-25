@@ -174,6 +174,13 @@ class MLIMSessionSummary(BaseModel):
     average_engagement: float = 0.0
 
 
+class EscalationStatus(str, Enum):
+    open = "open"
+    reviewed = "reviewed"
+    resolved = "resolved"
+    dismissed = "dismissed"
+
+
 class EscalationRecord(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     session_id: str
@@ -190,7 +197,7 @@ class EscalationRecord(BaseModel):
 
 
 class EscalationUpdateRequest(BaseModel):
-    status: str = Field(..., max_length=50)
+    status: EscalationStatus
     reviewer_notes: Optional[str] = Field(None, max_length=2000)
 
 
