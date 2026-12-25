@@ -13,6 +13,8 @@ from app.services.mlim.benchmark import compute_mi_comparison
 from app.services.mlim.escalation import evaluate_escalation
 from app.services.mlim.fairness import run_fairness_probe
 from app.services.privacy_service import add_laplace_noise
+from app.services.evaluation_service import is_skipped_answer
+from app.services.mlim.gstl import GOAL_KEYS
 from app.auth.dependencies import get_current_user, require_admin
 from app.core.llm_guard import llm_limit
 from app.core.session_access import require_owned_session, require_question
@@ -57,17 +59,27 @@ def _sse_event(payload: dict) -> str:
     return f"data: {json.dumps(jsonable_encoder(payload))}\n\n"
 
 
-def _history_entry(doc: dict) -> Optional[InteractionEntry]:
+def _history_entry(doc: dict, scores: Dict[str, int]) -> Optional[InteractionEntry]:
     try:
         readiness = float(doc.get("gstl", {}).get("readiness_estimate", 0.5))
+        question = str(doc.get("question_text", ""))
         return InteractionEntry(
-            question=str(doc.get("question_text", ""))[:2000],
+            question=question[:2000],
             answer=str(doc.get("utterance", ""))[:8000],
-            score=round(readiness * 10),
+            score=scores.get(question, round(readiness * 10)),
             intent_label=doc.get("ifl", {}).get("intent_label"),
         )
     except Exception:
         return None
+
+
+def _question_scores(session: dict) -> Dict[str, int]:
+    texts = {q.get("id"): q.get("text") for q in session.get("questions", [])}
+    return {
+        texts[f["question_id"]]: f["score"]
+        for f in session.get("feedbacks", [])
+        if f.get("question_id") in texts and f.get("score") is not None
+    }
 
 
 def _goal_state(doc: dict) -> Optional[GoalState]:
@@ -78,7 +90,7 @@ def _goal_state(doc: dict) -> Optional[GoalState]:
 
 
 async def _load_history(
-    db, session_id: str, user_id: str
+    db, session_id: str, user_id: str, scores: Dict[str, int]
 ) -> Tuple[List[str], List[InteractionEntry], Optional[GoalState]]:
     try:
         cursor = db.mlim_analyses.find(
@@ -91,7 +103,7 @@ async def _load_history(
         return [], [], None
     docs.reverse()
     context = [str(doc.get("utterance", "")) for doc in docs[-MAX_CONTEXT_TURNS:]]
-    history = [entry for entry in map(_history_entry, docs) if entry is not None]
+    history = [entry for entry in (_history_entry(doc, scores) for doc in docs) if entry is not None]
     prior = _goal_state(docs[-1]) if docs else None
     return context, history, prior
 
@@ -104,7 +116,12 @@ async def _load_session_context(
     request = request.model_copy(
         update={"question_text": question["text"], "job_role": session.get("job_role", "")}
     )
-    return request, session, session.get("goal_belief_history", []) or []
+    belief_history = [
+        belief
+        for belief in session.get("goal_belief_history", []) or []
+        if any(belief.get(goal, 0) > 0 for goal in GOAL_KEYS)
+    ]
+    return request, session, belief_history
 
 
 async def _persist_mlim_analysis(
@@ -193,7 +210,7 @@ def _fallback_asl() -> ASLOutput:
 
 def _fallback_pel() -> PELOutput:
     return PELOutput(
-        primary_speech_act="statement",
+        primary_speech_act="representative",
         speech_act_confidence=0.0,
         secondary_speech_acts=[],
         concurrent_speech_acts=[],
@@ -229,8 +246,8 @@ def _fallback_gstl(prior_goal_state: Optional[GoalState]) -> GSTLOutput:
             goal_drift_kl_divergence=0.0,
         )
     return GSTLOutput(
-        dominant_goal="unknown",
-        goal_belief_distribution={"unknown": 1.0},
+        dominant_goal=GOAL_KEYS[0],
+        goal_belief_distribution={goal: 1.0 / len(GOAL_KEYS) for goal in GOAL_KEYS},
         confidence_level=0.0,
         goal_drift_detected=False,
         session_trajectory="insufficient_data",
@@ -279,9 +296,11 @@ async def _run_asl_safe(deadline: float, answer_text: str, face_snapshot, voice_
         return _fallback_asl()
 
 
-async def _run_pel_safe(deadline: float, answer_text: str, context_utterances, asl: ASLOutput) -> PELOutput:
+async def _run_pel_safe(
+    deadline: float, answer_text: str, context_utterances, asl: ASLOutput, question_text: str
+) -> PELOutput:
     try:
-        return await _within_deadline(run_pel(answer_text, context_utterances, asl), deadline)
+        return await _within_deadline(run_pel(answer_text, context_utterances, asl, question_text), deadline)
     except Exception as e:
         logger.warning(f"MLIM PEL layer failed, using fallback: {e!r}")
         return _fallback_pel()
@@ -303,18 +322,24 @@ async def _run_ifl_safe(deadline: float, **kwargs) -> IFLOutput:
         return _fallback_ifl()
 
 
+def _require_real_answer(answer_text: str) -> None:
+    if is_skipped_answer(answer_text):
+        raise HTTPException(status_code=422, detail="There is no answer to analyze")
+
+
 @router.post("/analyze")
 async def analyze(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_limit("mlim", 20))):
+    _require_real_answer(request.answer_text)
     try:
         db = get_db()
         request, session, belief_history = await _load_session_context(db, request, current_user)
         context_utterances, interaction_history, prior_goal_state = await _load_history(
-            db, request.session_id, current_user["id"]
+            db, request.session_id, current_user["id"], _question_scores(session)
         )
         deadline = _new_deadline()
 
         asl = await _run_asl_safe(deadline, request.answer_text, request.face_snapshot, request.voice_features)
-        pel = await _run_pel_safe(deadline, request.answer_text, context_utterances, asl)
+        pel = await _run_pel_safe(deadline, request.answer_text, context_utterances, asl, request.question_text)
         gstl = await _run_gstl_safe(
             deadline,
             utterance=request.answer_text,
@@ -372,10 +397,11 @@ async def analyze(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_
 
 @router.post("/analyze/stream")
 async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_limit("mlim", 20))):
+    _require_real_answer(request.answer_text)
     db = get_db()
     request, session, belief_history = await _load_session_context(db, request, current_user)
     context_utterances, interaction_history, prior_goal_state = await _load_history(
-        db, request.session_id, current_user["id"]
+        db, request.session_id, current_user["id"], _question_scores(session)
     )
 
     async def event_generator():
@@ -384,7 +410,7 @@ async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depen
             asl = await _run_asl_safe(deadline, request.answer_text, request.face_snapshot, request.voice_features)
             yield _sse_event({"type": "layer", "layer": "asl", "data": asl.model_dump()})
 
-            pel = await _run_pel_safe(deadline, request.answer_text, context_utterances, asl)
+            pel = await _run_pel_safe(deadline, request.answer_text, context_utterances, asl, request.question_text)
             yield _sse_event({"type": "layer", "layer": "pel", "data": pel.model_dump()})
 
             gstl = await _run_gstl_safe(
@@ -603,6 +629,9 @@ async def user_mi_comparison(current_user: dict = Depends(get_current_user)):
         if len(distinct_sessions) > 1:
             result.mi_sentiment_only = add_laplace_noise(result.mi_sentiment_only)
             result.mi_full_signal = add_laplace_noise(result.mi_full_signal)
+            result.mi_sentiment_only = max(0.0, result.mi_sentiment_only)
+            result.mi_full_signal = max(0.0, result.mi_full_signal)
+            result.mlim_strictly_more_informative = result.mi_full_signal > result.mi_sentiment_only
 
         return result.model_dump()
     except HTTPException:
