@@ -1,5 +1,6 @@
 "use client";
 import { MLIMAnalysis, ASLOutput, PELOutput, GSTLOutput, IFLOutput } from "@/types/mlim";
+import { useStreamingLayers } from "@/lib/mlim-stream";
 
 interface FaceData {
   dominantExpression: string;
@@ -7,18 +8,9 @@ interface FaceData {
   confidence: number;
 }
 
-interface StreamingLayers {
-  asl: ASLOutput | null;
-  pel: PELOutput | null;
-  gstl: GSTLOutput | null;
-  ifl: IFLOutput | null;
-}
-
 interface Props {
   mlimAnalysis?: MLIMAnalysis | null;
   mlimAnalyzing?: boolean;
-  streamingLayers?: StreamingLayers | null;
-  isStreaming?: boolean;
   faceData?: FaceData | null;
   currentQuestionIndex: number;
   totalQuestions: number;
@@ -190,16 +182,12 @@ function IFLCard({ ifl }: { ifl: IFLOutput }) {
   );
 }
 
-export function LiveAnalyticsPanel({ mlimAnalysis, mlimAnalyzing, streamingLayers, isStreaming, faceData, currentQuestionIndex, totalQuestions, integrityScore, tabSwitches, windowBlurs, copyPastes, suspended }: Props) {
+export function LiveAnalyticsPanel({ mlimAnalysis, mlimAnalyzing, faceData, currentQuestionIndex, totalQuestions, integrityScore, tabSwitches, windowBlurs, copyPastes, suspended }: Props) {
   const a = mlimAnalysis;
 
-  const useStreaming = !!streamingLayers && (
-    !!isStreaming ||
-    !!streamingLayers.asl ||
-    !!streamingLayers.pel ||
-    !!streamingLayers.gstl ||
-    !!streamingLayers.ifl
-  );
+  const streamingLayers = useStreamingLayers();
+  const useStreaming = !!streamingLayers;
+  const usedFallback = !useStreaming && !!a && [a.asl, a.pel, a.gstl, a.ifl].some((layer) => layer.model_available === false);
 
   const aslData = useStreaming ? streamingLayers?.asl ?? null : a?.asl ?? null;
   const pelData = useStreaming ? streamingLayers?.pel ?? null : a?.pel ?? null;
@@ -215,7 +203,7 @@ export function LiveAnalyticsPanel({ mlimAnalysis, mlimAnalyzing, streamingLayer
         <span className="text-[10px] font-mono text-neutral-600 uppercase tracking-widest">Live Analytics</span>
         <div className="flex items-center gap-2">
           {suspended && <span className="text-[8px] text-red-700 dark:text-red-400 font-mono bg-red-500/10 px-1.5 py-0.5 rounded border border-red-500/20">SUSPENDED</span>}
-          {(mlimAnalyzing || isStreaming) && (
+          {mlimAnalyzing && (
             <div className="flex items-center gap-1">
               <div className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
               <span className="text-[8px] text-accent font-mono">LIVE</span>
@@ -254,6 +242,12 @@ export function LiveAnalyticsPanel({ mlimAnalysis, mlimAnalyzing, streamingLayer
             })}
           </div>
         </div>
+      )}
+
+      {usedFallback && (
+        <p role="status" className="text-[9px] text-amber-700 dark:text-amber-400 font-mono">
+          Some layers could not reach the model. Their values are placeholders.
+        </p>
       )}
 
       {showPanels ? (
