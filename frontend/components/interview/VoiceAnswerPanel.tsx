@@ -106,6 +106,11 @@ export function VoiceAnswerPanel({
     }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const [r, g, b] = getComputedStyle(canvas)
+      .getPropertyValue("--color-primary-500")
+      .trim()
+      .split(/\s+/);
+    const barColor = `rgba(${r}, ${g}, ${b}, 0.85)`;
     const draw = () => {
       const analyser = voice.analyserRef.current;
       const W = canvas.width;
@@ -120,7 +125,7 @@ export function VoiceAnswerPanel({
         for (let i = 0; i < BAR_COUNT; i++) {
           const value = dataArray[i * step] || 0;
           const barHeight = Math.max(3, (value / 255) * H);
-          ctx.fillStyle = "rgb(var(--color-primary-500) / 0.85)";
+          ctx.fillStyle = barColor;
           ctx.beginPath();
           ctx.roundRect(i * barWidth + 1, H - barHeight, Math.max(1, barWidth - 2), barHeight, 2);
           ctx.fill();
