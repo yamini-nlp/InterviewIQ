@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/useToast";
 import { useMLIM } from "@/hooks/useMLIM";
 import { useCheatingDetection } from "@/hooks/useCheatingDetection";
 import { useCountdown } from "@/hooks/useCountdown";
+import { useAnswerDraft } from "@/hooks/useAnswerDraft";
 import { unlockSpeechSynthesis } from "@/lib/speech";
 import type { FinalizeReason } from "@/hooks/useInterviewVoiceInput";
 import { Loader2, ChevronRight, AlertTriangle, Send, Keyboard, Mic, Volume2, SkipForward, Play } from "lucide-react";
@@ -61,7 +62,7 @@ export default function Simulation() {
   const askedRef = useRef<Set<string>>(new Set());
   const cheating = useCheatingDetection(started, audioStreamRef, videoStreamRef, session?.session_id);
   const countdownRunning = started && timerActive && !answered && !loading;
-  const { secondsLeft, reset: resetCountdown } = useCountdown(
+  const { secondsLeft, reset: resetCountdown, restore: restoreCountdown } = useCountdown(
     ANSWER_TIME_LIMIT_SECONDS,
     countdownRunning && !cheating.suspended
   );
@@ -69,6 +70,24 @@ export default function Simulation() {
   useEffect(() => {
     setCurrentIndex(startIndex);
   }, [startIndex]);
+
+  const draftQuestionId = session?.questions?.[currentIndex]?.id;
+  useAnswerDraft({
+    draftKey: session && draftQuestionId && currentIndex >= startIndex ? `${session.session_id}:${draftQuestionId}` : null,
+    answer,
+    secondsLeft,
+    setAnswer,
+    restoreCountdown,
+  });
+
+  const transcriptRef = useRef("");
+  const handleTranscriptChange = useCallback((transcript: string) => {
+    transcriptRef.current = transcript;
+  }, []);
+  const [captionsSupported, setCaptionsSupported] = useState(false);
+  useEffect(() => {
+    setCaptionsSupported("SpeechRecognition" in window || "webkitSpeechRecognition" in window);
+  }, []);
 
   const speakText = useCallback((text: string) => {
     if (!speakEnabled) { setTimerActive(true); return; }
@@ -264,6 +283,21 @@ export default function Simulation() {
     if (countdownRunning && secondsLeft === 0 && inputMode === "text") handleTimeout();
   }, [countdownRunning, secondsLeft, inputMode, handleTimeout]);
 
+  const selectTextMode = () => {
+    if (inputMode === "text") return;
+    const spoken = transcriptRef.current.trim();
+    transcriptRef.current = "";
+    if (spoken) setAnswer((previous) => [previous.trim(), spoken].filter(Boolean).join(" ").slice(0, 8000));
+    setVoiceListening(false);
+    setVoiceBusy(false);
+    setInputMode("text");
+  };
+
+  const typeInstead = () => {
+    restoreCountdown(Math.max(60, secondsLeft));
+    selectTextMode();
+  };
+
   const selectVoiceMode = () => {
     if (inputMode === "voice") return;
     setVoiceLimit(Math.max(1, secondsLeft));
@@ -297,7 +331,7 @@ export default function Simulation() {
       {!started && (
         <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col items-center justify-center gap-5 text-center px-6">
           <p className="text-2xl font-bold text-white">Ready to begin?</p>
-          <p className="text-neutral-400 text-sm max-w-sm">
+          <p className="text-white/70 text-sm max-w-sm">
             Your interviewer will read each question out loud. Click below to start — this also enables audio in your browser.
           </p>
           <Button size="lg" onClick={handleBegin} className="active:scale-95">
@@ -310,7 +344,7 @@ export default function Simulation() {
         <div className="fixed inset-0 z-40 bg-black/80 backdrop-blur-md flex flex-col items-center justify-center gap-4">
           <AlertTriangle size={48} className="text-error-400" />
           <p className="text-xl font-bold text-error-400">Session Suspended</p>
-          <p className="text-neutral-400 text-sm">Camera, microphone and timer are paused. Your recording is kept — return to this window to resume.</p>
+          <p className="text-white/70 text-sm">Camera, microphone and timer are paused. Your recording is kept — return to this window to resume.</p>
         </div>
       )}
 
@@ -344,20 +378,20 @@ export default function Simulation() {
               <div className="absolute top-3 right-3 w-36 h-28 rounded-xl overflow-hidden border border-neutral-200 shadow-2xl bg-neutral-100 z-20">
                 <InterviewerAvatar
                   text={avatarText}
-                  speaking={avatarSpeaking}
+                  speaking={avatarSpeaking && !cheating.suspended}
                   onSpeakEnd={handleAvatarSpeakEnd}
                   thinking={loading && !avatarSpeaking}
                   listening={voiceListening && !avatarSpeaking}
                 />
                 <div className="absolute bottom-1 left-1/2 -translate-x-1/2">
-                  <span className="text-[8px] text-neutral-400 bg-black/50 px-1.5 py-0.5 rounded font-mono border border-neutral-200">AI INTERVIEWER</span>
+                  <span className="text-[8px] text-white/80 bg-black/50 px-1.5 py-0.5 rounded font-mono border border-neutral-200">AI INTERVIEWER</span>
                 </div>
               </div>
 
               <div className="absolute top-3 left-3 z-10">
                 <button
                   onClick={() => setSpeakEnabled((v) => !v)}
-                  className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[9px] font-mono border backdrop-blur-sm transition-all active:scale-95 ${speakEnabled ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-black/50 border-neutral-200 text-neutral-500"}`}
+                  className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[9px] font-mono border backdrop-blur-sm transition-all active:scale-95 ${speakEnabled ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-black/50 border-white/20 text-white/70"}`}
                 >
                   <Volume2 size={10} />
                   {speakEnabled ? "VOICE ON" : "VOICE OFF"}
@@ -389,14 +423,15 @@ export default function Simulation() {
                 <div className="flex items-center justify-between">
                   <div className="flex gap-1.5">
                     <button
-                      onClick={() => setInputMode("text")}
-                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono border transition-all active:scale-95 ${inputMode === "text" ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-neutral-100 border-neutral-200 text-neutral-500 hover:text-neutral-700"}`}
+                      onClick={selectTextMode}
+                      disabled={voiceBusy || (voiceListening && !captionsSupported)}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono border transition-all active:scale-95 ${inputMode === "text" ? "bg-primary-500/20 border-primary-500/30 text-primary-600 dark:text-primary-300" : "bg-neutral-100 border-neutral-200 text-neutral-500 hover:text-neutral-700"}`}
                     >
                       <Keyboard size={10} /> TEXT
                     </button>
                     <button
                       onClick={selectVoiceMode}
-                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono border transition-all active:scale-95 ${inputMode === "voice" ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-neutral-100 border-neutral-200 text-neutral-500 hover:text-neutral-700"}`}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono border transition-all active:scale-95 ${inputMode === "voice" ? "bg-primary-500/20 border-primary-500/30 text-primary-600 dark:text-primary-300" : "bg-neutral-100 border-neutral-200 text-neutral-500 hover:text-neutral-700"}`}
                     >
                       <Mic size={10} /> VOICE
                     </button>
@@ -405,7 +440,7 @@ export default function Simulation() {
                     {!answered && (
                       <button
                         onClick={handleSkip}
-                        disabled={loading || voiceListening || voiceBusy}
+                        disabled={loading || voiceListening || voiceBusy || cheating.suspended}
                         className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-mono border border-neutral-200 text-neutral-500 hover:text-neutral-700 transition-all active:scale-95 disabled:opacity-50"
                       >
                         <SkipForward size={10} /> SKIP
@@ -440,7 +475,7 @@ export default function Simulation() {
                     {!answered ? (
                       <Button
                         onClick={() => handleSubmit()}
-                        disabled={loading || !answer.trim()}
+                        disabled={loading || !answer.trim() || cheating.suspended}
                         loading={loading}
                         size="icon"
                         className="flex-shrink-0 active:scale-95"
@@ -451,7 +486,7 @@ export default function Simulation() {
                     ) : (
                       <Button
                         onClick={handleNext}
-                        disabled={generatingReport}
+                        disabled={generatingReport || cheating.suspended}
                         variant="secondary"
                         className="flex-shrink-0 active:scale-95"
                       >
@@ -472,13 +507,15 @@ export default function Simulation() {
                         onFinalize={handleVoiceFinalize}
                         onListeningChange={setVoiceListening}
                         onBusyChange={setVoiceBusy}
+                        onTranscriptChange={handleTranscriptChange}
+                        onTypeInstead={typeInstead}
                         streamRef={audioStreamRef}
                         onMicUnavailable={() => setInputMode("text")}
                       />
                     ) : (
                       <Button
                         onClick={handleNext}
-                        disabled={generatingReport}
+                        disabled={generatingReport || cheating.suspended}
                         variant="secondary"
                         className="flex-1 justify-center active:scale-95"
                       >
