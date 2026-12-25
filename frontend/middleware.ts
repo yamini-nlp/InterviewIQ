@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { safeRedirectPath } from "@/lib/safe-redirect";
 
 const PROTECTED = ["/setup", "/simulation", "/practice", "/dashboard", "/report", "/settings"];
 const AUTH_PAGES = ["/login", "/register"];
@@ -12,11 +13,7 @@ function isPrefetchRequest(request: NextRequest): boolean {
 }
 
 function safeRedirectTarget(request: NextRequest): string {
-  const redirectParam = request.nextUrl.searchParams.get("redirect");
-  if (redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")) {
-    return redirectParam;
-  }
-  return "/dashboard";
+  return safeRedirectPath(request.nextUrl.searchParams.get("redirect"));
 }
 
 async function tryRefresh(refreshToken: string): Promise<string[] | null> {
