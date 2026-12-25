@@ -21,13 +21,15 @@ interface Props {
   onFaceIssue?: (issue: "no_face" | "multiple_faces") => void;
   suspended?: boolean;
   streamRef?: React.MutableRefObject<MediaStream | null>;
+  compact?: boolean;
 }
 
 export const EXPRESSION_KEYS = ["neutral", "happy", "sad", "angry", "fearful", "disgusted", "surprised"];
 const EC: Record<string, string> = { happy: "#10b981", sad: "#60a5fa", angry: "#ef4444", fearful: "#f59e0b", disgusted: "#a855f7", surprised: "#06b6d4", neutral: "#9ca3af" };
 function ec(e: string) { return EC[e] || "#9ca3af"; }
 
-const SMOOTHING_ALPHA = 0.18;
+const SMOOTHING_ALPHA = 0.4;
+const DETECT_INTERVAL_MS = 160;
 const EMIT_INTERVAL_MS = 350;
 const DOMINANT_SWITCH_MARGIN = 0.12;
 const DOMINANT_SWITCH_STREAK = 3;
@@ -36,10 +38,10 @@ const FACE_ISSUE_COOLDOWN_MS = 30000;
 
 type FaceIssue = "no_face" | "multiple_faces";
 
-export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyzing = false, onFaceData, onFaceIssue, suspended = false, streamRef }: Props) {
+export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyzing = false, onFaceData, onFaceIssue, suspended = false, streamRef, compact = false }: Props) {
   const { videoRef, streamRef: internalStreamRef, active, error, startCamera, stopCamera } = useCamera();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const animRef = useRef<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const faceApiRef = useRef<any>(null);
   const [faceData, setFaceData] = useState<FaceDetectionData | null>(null);
   const [modelsLoaded, setModelsLoaded] = useState(false);
@@ -95,7 +97,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
 
   useEffect(() => {
     if (!active || !modelsLoaded || !faceApiRef.current || suspended) {
-      if (animRef.current) cancelAnimationFrame(animRef.current);
+      if (timerRef.current) clearTimeout(timerRef.current);
       return;
     }
     const faceapi = faceApiRef.current;
@@ -105,10 +107,20 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
     faceIssueRef.current = { type: null, since: 0 };
     let cancelled = false;
 
+    const schedule = () => {
+      if (!cancelled) timerRef.current = setTimeout(detect, DETECT_INTERVAL_MS);
+    };
+
     const detect = async () => {
       if (cancelled) return;
-      if (video.readyState < 2) { animRef.current = requestAnimationFrame(detect); return; }
-      const detections: any[] = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 })).withFaceExpressions();
+      if (video.readyState < 2) { schedule(); return; }
+      let detections: any[];
+      try {
+        detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 })).withFaceExpressions();
+      } catch {
+        schedule();
+        return;
+      }
       if (cancelled) return;
       const detection = detections.length > 0
         ? detections.reduce((largest, d) => (d.detection.box.area > largest.detection.box.area ? d : largest))
@@ -127,7 +139,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
         onFaceIssueRef.current?.(currentIssue);
       }
       const ctx = canvas.getContext("2d");
-      if (!ctx) { animRef.current = requestAnimationFrame(detect); return; }
+      if (!ctx) { schedule(); return; }
       canvas.width = video.videoWidth || canvas.offsetWidth;
       canvas.height = video.videoHeight || canvas.offsetHeight;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -200,12 +212,12 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
           onFaceDataRef.current?.(null);
         }
       }
-      animRef.current = requestAnimationFrame(detect);
+      schedule();
     };
     detect();
     return () => {
       cancelled = true;
-      if (animRef.current) cancelAnimationFrame(animRef.current);
+      if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, [active, modelsLoaded, suspended, videoRef]);
 
@@ -216,7 +228,14 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
 
       <span className="sr-only" role="status" aria-live="polite">{recAnnouncement}</span>
 
-      {suspended && (
+      {compact && (suspended || !active) && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-night-900 z-20 p-2 text-center">
+          {suspended ? <PauseCircle size={18} className="text-error-400" /> : <VideoOff size={18} className="text-white/70" />}
+          <p className="text-[9px] font-mono text-white/80">{suspended ? "Camera paused" : error || "Starting camera..."}</p>
+        </div>
+      )}
+
+      {!compact && suspended && (
         <div className="absolute inset-0 bg-night-900/95 flex flex-col items-center justify-center gap-3 z-20">
           <PauseCircle size={36} className="text-error-400" />
           <p className="text-sm text-error-400 font-mono font-bold">CAMERA & MIC DISABLED</p>
@@ -224,7 +243,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
         </div>
       )}
 
-      {!active && !suspended && error && (
+      {!compact && !active && !suspended && error && (
         <div className="absolute inset-0 flex items-center justify-center bg-night-800 z-20">
           <ErrorState
             icon={CameraOff}
@@ -234,7 +253,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
         </div>
       )}
 
-      {!active && !suspended && !error && (
+      {!compact && !active && !suspended && !error && (
         <div className="absolute inset-0 flex items-center justify-center bg-night-800 z-20">
           <EmptyState
             icon={VideoOff}
@@ -265,7 +284,7 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
         </div>
       )}
 
-      {faceData && !suspended && (
+      {!compact && faceData && !suspended && (
         <div className="absolute top-9 left-2 bg-black/60 backdrop-blur-sm px-1.5 py-0.5 rounded border border-white/10">
           <span className="text-[9px] font-bold font-mono uppercase" style={{ color: ec(faceData.dominantExpression) }}>{faceData.dominantExpression}</span>
           <span className="text-[8px] text-white/70 font-mono ml-1">{(faceData.confidence * 100).toFixed(0)}%</span>
