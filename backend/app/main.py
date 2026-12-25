@@ -8,6 +8,7 @@ import hmac
 import time
 import uuid
 import logging
+import re
 
 from app.database import connect_db, close_db, start_reconnect_if_needed
 from app.core.redis_client import connect_redis, close_redis
@@ -15,7 +16,7 @@ from app.core.logging_config import configure_logging, set_request_id, set_user_
 from app.core.exceptions import register_exception_handlers
 from app.core import metrics
 from app.routers import questions, evaluate, simulate, reports, integrity
-from app.routers import mlim, stream, privacy
+from app.routers import mlim, sessions, privacy
 from app.auth.router import router as auth_router
 from app.config import settings
 from app.services.retention_service import retention_loop
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 _PROCESS_START_TIME = time.time()
 _APP_VERSION = "3.2.0"
+_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
 @asynccontextmanager
@@ -71,7 +73,8 @@ app.add_middleware(
 
 @app.middleware("http")
 async def request_context_middleware(request: Request, call_next):
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    supplied_id = request.headers.get("X-Request-ID", "")
+    request_id = supplied_id if _REQUEST_ID_RE.fullmatch(supplied_id) else str(uuid.uuid4())
     set_request_id(request_id)
     set_user_id(None)
     start_time = time.perf_counter()
@@ -111,7 +114,7 @@ app.include_router(simulate.router)
 app.include_router(reports.router)
 app.include_router(mlim.router)
 app.include_router(integrity.router)
-app.include_router(stream.router)
+app.include_router(sessions.router)
 app.include_router(privacy.router)
 
 
