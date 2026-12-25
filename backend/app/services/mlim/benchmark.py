@@ -20,7 +20,13 @@ def reduce_to_sentiment_only(analysis: MLIMAnalysis) -> str:
 
 
 def _full_signal_bucket(analysis: MLIMAnalysis) -> str:
-    return f"{analysis.gstl.dominant_goal}::{analysis.pel.primary_speech_act}"
+    return "::".join(
+        (
+            reduce_to_sentiment_only(analysis),
+            analysis.gstl.dominant_goal,
+            analysis.pel.primary_speech_act,
+        )
+    )
 
 
 def entropy(dist: Dict[str, float]) -> float:
