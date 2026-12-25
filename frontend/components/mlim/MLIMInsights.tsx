@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import { explainAnalysis, getEscalations, getMIComparison, updateEscalation } from "@/lib/mlim-api";
+import { explainAnalysis, getEscalations, getMIComparison, getUserMIComparison, updateEscalation } from "@/lib/mlim-api";
 import { MLIMAnalysis, MLIMComparison, MLIMEscalation, MLIMExplanation } from "@/types/mlim";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : "Request failed");
@@ -10,6 +10,7 @@ export function MLIMInsights({ sessionId, analyses }: { sessionId: string; analy
   const [escalations, setEscalations] = useState<MLIMEscalation[]>([]);
   const [comparison, setComparison] = useState<MLIMComparison | null>(null);
   const [comparisonNote, setComparisonNote] = useState("");
+  const [overall, setOverall] = useState<MLIMComparison | null>(null);
   const [explanation, setExplanation] = useState<MLIMExplanation | null>(null);
   const [error, setError] = useState("");
 
@@ -25,6 +26,9 @@ export function MLIMInsights({ sessionId, analyses }: { sessionId: string; analy
     getMIComparison(sessionId)
       .then((result) => !cancelled && setComparison(result))
       .catch((e) => !cancelled && setComparisonNote(message(e)));
+    getUserMIComparison()
+      .then((result) => !cancelled && setOverall(result))
+      .catch(() => !cancelled && setOverall(null));
     return () => {
       cancelled = true;
     };
@@ -81,6 +85,13 @@ export function MLIMInsights({ sessionId, analyses }: { sessionId: string; analy
           </p>
         ) : (
           <p className="text-sm text-neutral-500">{comparisonNote || "Loading..."}</p>
+        )}
+        {overall && (
+          <p className="text-sm text-neutral-600 mt-2">
+            All sessions: {overall.mi_sentiment_only.toFixed(3)} (sentiment only) vs.{" "}
+            {overall.mi_full_signal.toFixed(3)} (full signal), across {overall.sample_size} answers. Small random
+            noise is added when more than one session is included.
+          </p>
         )}
       </section>
 
