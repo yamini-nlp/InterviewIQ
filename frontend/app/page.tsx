@@ -36,9 +36,9 @@ const mlimLayers = [
 
 const interviewerFeatures = [
   { icon: Volume2, title: "Speaks every question aloud", desc: "A lip-synced animated avatar reads each question through your browser's speech synthesis, mouth and gaze moving in real time." },
-  { icon: Mic, title: "Listens to your real voice", desc: "Answer out loud. Groq Whisper Large v3 transcribes your recording live and feeds it straight into the evaluation pipeline." },
+  { icon: Mic, title: "Listens to your real voice", desc: "Answer out loud. Groq Whisper Large v3 transcribes your recording when you finish and feeds it straight into the evaluation pipeline." },
   { icon: Eye, title: "Watches your expressions", desc: "Your webcam feed is read continuously across 7 emotion classes, fused alongside what you actually say." },
-  { icon: MessageSquare, title: "Follows up when unsure", desc: "If your answer's intent is ambiguous, the interviewer asks a targeted clarification instead of moving on blind." },
+  { icon: MessageSquare, title: "Follows up when unsure", desc: "In Simulation mode, if your answer's intent is ambiguous, the interviewer asks a targeted clarification instead of moving on blind." },
 ];
 
 const capabilities = [
@@ -47,7 +47,7 @@ const capabilities = [
   { icon: GitBranch, title: "Goal-State Belief Tracker", desc: "An HMM belief distribution maintained across the full interview session, tracking goal drift and trajectory shifts turn by turn.", accent: "#34d399" },
   { icon: Shield, title: "Session Integrity Monitor", desc: "Tab-switch, window-blur, copy-paste, right-click, and DevTools detection, with camera/mic suspension and an integrity score in your final report.", accent: "#fb923c" },
   { icon: Mic, title: "Whisper Voice Transcription", desc: "Groq Whisper Large v3 transcribes your recorded answer and feeds the identical text into the same MLIM pipeline as typed responses.", accent: "#f472b6" },
-  { icon: Target, title: "Entropy Clarification Gate", desc: "When IFL uncertainty crosses threshold, the interviewer automatically asks a targeted follow-up instead of moving on blind.", accent: "#38bdf8" },
+  { icon: Target, title: "Entropy Clarification Gate", desc: "In Simulation mode, when IFL uncertainty crosses the threshold, the interviewer asks a targeted follow-up instead of moving on blind.", accent: "#38bdf8" },
 ];
 
 const intents = [
@@ -82,14 +82,14 @@ const modes = [
 const steps = [
   { n: "01", title: "Configure your session", desc: "Select your target role and paste the job description. The Groq-powered question engine generates fresh technical, behavioral, and scenario questions for that exact role.", color: "#6c63ff" },
   { n: "02", title: "AI interviewer takes over", desc: "An animated avatar reads each question aloud through your browser's speech synthesis, with mouth movement synced to speech. Camera and microphone activate for the session.", color: "#a78bfa" },
-  { n: "03", title: "Answer by voice or text", desc: "Speak naturally into your mic or type your answer. Groq Whisper Large v3 transcribes voice in real time. Both inputs feed the identical MLIM pipeline.", color: "#60a5fa" },
+  { n: "03", title: "Answer by voice or text", desc: "Speak naturally into your mic or type your answer. Live captions appear where your browser supports them, and Groq Whisper Large v3 transcribes the recording when you finish. Both inputs feed the identical MLIM pipeline.", color: "#60a5fa" },
   { n: "04", title: "MLIM pipeline processes", desc: "ASL and PEL run first. GSTL updates the HMM goal belief state. IFL fuses every signal with your session history into a final intent label.", color: "#34d399" },
   { n: "05", title: "Live analytics refresh", desc: "In Practice mode, a structured feedback card scores your answer. In Simulation mode, the interviewer stays neutral and evaluation runs after you finish.", color: "#fb923c" },
   { n: "06", title: "Report generated", desc: "Your session closes with a full breakdown: overall score, weak areas, recommended topics, per-question detail, and an MLIM summary — exportable as PDF.", color: "#f472b6" },
 ];
 
 const reportHighlights = [
-  { icon: BarChart3, label: "Overall Score", value: "82/100" },
+  { icon: BarChart3, label: "Overall Score", value: "8.2/10" },
   { icon: Shield, label: "Integrity Score", value: "98%" },
   { icon: Target, label: "Weak Areas", value: "3 flagged" },
   { icon: FileCheck2, label: "Export", value: "PDF ready" },
@@ -231,6 +231,7 @@ export default function Home() {
                 </div>
               </div>
 
+              <p className="text-[10px] font-mono uppercase tracking-widest mb-3" style={{ color: "#9ca3af" }}>Illustrative preview</p>
               <div className="flex items-center gap-6 mb-6">
                 <div className="relative w-24 h-24 flex-shrink-0">
                   <svg viewBox="0 0 100 100" className="w-24 h-24 -rotate-90">
@@ -238,8 +239,8 @@ export default function Home() {
                     <circle cx="50" cy="50" r="42" fill="none" stroke="#6c63ff" strokeWidth="8" strokeLinecap="round" strokeDasharray="216 264" />
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center">
-                    <span className="text-xl font-display font-bold text-white">82</span>
-                    <span className="text-[9px] font-mono" style={{ color: "#6b7280" }}>/ 100</span>
+                    <span className="text-xl font-display font-bold text-white">8.2</span>
+                    <span className="text-[9px] font-mono" style={{ color: "#6b7280" }}>/ 10</span>
                   </div>
                 </div>
                 <div className="flex-1 space-y-2.5">
@@ -260,7 +261,7 @@ export default function Home() {
 
               <div className="rounded-2xl p-4 mb-4" style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)" }}>
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-[10px] font-mono uppercase tracking-widest" style={{ color: "#6b7280" }}>Score across sessions</span>
+                  <span className="text-[10px] font-mono uppercase tracking-widest" style={{ color: "#6b7280" }}>Example score trend</span>
                   <Activity size={12} style={{ color: "#6c63ff" }} />
                 </div>
                 <svg viewBox="0 0 240 70" className="w-full h-14">
@@ -394,10 +395,10 @@ export default function Home() {
               </p>
               <div className="space-y-3">
                 {[
-                  "ASL and PEL run on the fast 8B model for low latency",
+                  "ASL and PEL run on the fast gpt-oss-20b model for low latency",
                   "HMM belief state persisted across the full session",
-                  "Entropy threshold automatically triggers a clarification question",
-                  "IFL runs on the 70B reasoning model with full session history",
+                  "Entropy threshold triggers a clarification question in Simulation mode",
+                  "IFL fuses every layer with your recent session history",
                 ].map((item) => (
                   <div key={item} className="flex items-start gap-3">
                     <div className="w-5 h-5 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5" style={{ background: "rgba(108,99,255,0.15)", border: "1px solid rgba(108,99,255,0.3)" }}>
@@ -559,12 +560,13 @@ export default function Home() {
                 className="group inline-flex items-center gap-2 px-6 py-3 rounded-xl font-sans font-semibold text-white text-sm transition-all duration-200 hover:-translate-y-0.5 bg-accent"
                 style={{ boxShadow: "0 0 40px rgba(108,99,255,0.3), 0 4px 16px rgba(0,0,0,0.4)" }}
               >
-                See a sample report
+                Create your first report
                 <ArrowRight size={15} className="transition-transform duration-200 group-hover:translate-x-1" />
               </button>
             </Link>
           </div>
           <div className="rounded-2xl p-6" style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)" }}>
+            <p className="text-[10px] font-mono uppercase tracking-widest mb-4" style={{ color: "#9ca3af" }}>Illustrative example, not real results</p>
             <div className="grid grid-cols-2 gap-4">
               {reportHighlights.map((r) => (
                 <div key={r.label} className="rounded-xl p-4" style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)" }}>
@@ -584,7 +586,7 @@ export default function Home() {
             { target: 4, suffix: "", label: "MLIM Layers", sub: "ASL · PEL · GSTL · IFL" },
             { target: 8, suffix: "", label: "Intent Labels", sub: "Searle speech-act taxonomy" },
             { target: 7, suffix: "", label: "Emotion Axes", sub: "face-api.js detection" },
-            { target: 2, suffix: "", label: "Groq Models", sub: "8B fast · 70B reasoning" },
+            { target: 2, suffix: "", label: "Groq Models", sub: "gpt-oss-20b · gpt-oss-120b" },
           ].map((m) => (
             <div key={m.label}>
               <div style={{ color: "#6c63ff" }} className="font-display font-extrabold text-5xl leading-none mb-2">
