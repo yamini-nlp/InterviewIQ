@@ -3,16 +3,12 @@ import {
   MLIMAnalyzeRequest,
   MLIMAnalysis,
   MLIMSessionSummary,
-  ASLOutput,
-  PELOutput,
-  GSTLOutput,
-  IFLOutput,
+  MLIMEscalation,
+  MLIMComparison,
+  MLIMExplanation,
 } from "@/types/mlim";
 
 const BASE = "/api/proxy";
-
-export type MLIMLayerName = "asl" | "pel" | "gstl" | "ifl";
-export type MLIMLayerData = ASLOutput | PELOutput | GSTLOutput | IFLOutput;
 
 export async function authorizedFetch(url: string, init: RequestInit): Promise<Response> {
   const withCredentials = (): RequestInit => ({
@@ -81,85 +77,24 @@ export async function runMLIMAnalysis(req: MLIMAnalyzeRequest): Promise<MLIMAnal
   return mlimFetch<MLIMAnalysis>("/api/mlim/analyze", req);
 }
 
-export async function streamMlimAnalysis(
-  request: MLIMAnalyzeRequest,
-  onLayer: (layer: MLIMLayerName, data: MLIMLayerData) => void,
-  onDone: (analysis: MLIMAnalysis) => void,
-  onError: (message: string) => void,
-  signal?: AbortSignal
-): Promise<void> {
-  const url = `${BASE}/api/mlim/analyze/stream`;
+export async function getEscalations(): Promise<MLIMEscalation[]> {
+  const data = await mlimGetFetch<{ escalations: MLIMEscalation[] }>("/api/mlim/escalations");
+  return data.escalations;
+}
 
-  let response: Response;
-  try {
-    response = await authorizedFetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request),
-      signal,
-    });
-  } catch (e) {
-    if (signal?.aborted) return;
-    onError("Network error connecting to MLIM stream");
-    return;
-  }
+export async function updateEscalation(id: string, status: "reviewed" | "resolved" | "dismissed") {
+  const res = await authorizedFetch(`${BASE}/api/mlim/escalations/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+  if (!res.ok) throw new Error("Couldn't update the escalation");
+}
 
-  if (!response.ok || !response.body) {
-    if (signal?.aborted) return;
-    const err = await response
-      .json()
-      .catch(() => ({ detail: "MLIM stream request failed" }));
-    onError(err.detail || `MLIM stream request failed: ${response.status}`);
-    return;
-  }
+export async function getMIComparison(sessionId: string): Promise<MLIMComparison> {
+  return mlimGetFetch<MLIMComparison>(`/api/mlim/session/${encodeURIComponent(sessionId)}/mi-comparison`);
+}
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  try {
-    while (true) {
-      let done: boolean;
-      let value: Uint8Array | undefined;
-      try {
-        ({ done, value } = await reader.read());
-      } catch (e) {
-        if (signal?.aborted) return;
-        onError("MLIM stream read error");
-        return;
-      }
-
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const raw = line.slice(5).trim();
-        if (!raw) continue;
-
-        let parsed: Record<string, any>;
-        try {
-          parsed = JSON.parse(raw);
-        } catch {
-          continue;
-        }
-
-        if (parsed.type === "layer" && typeof parsed.layer === "string" && parsed.data) {
-          onLayer(parsed.layer as MLIMLayerName, parsed.data as MLIMLayerData);
-        } else if (parsed.type === "done" && parsed.analysis) {
-          onDone(parsed.analysis as MLIMAnalysis);
-        } else if (parsed.type === "error") {
-          onError(parsed.message ?? "Unknown MLIM stream error");
-        }
-      }
-    }
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-    }
-  }
+export async function explainAnalysis(analysisId: string): Promise<MLIMExplanation> {
+  return mlimGetFetch<MLIMExplanation>(`/api/mlim/analysis/${encodeURIComponent(analysisId)}/explain`);
 }
