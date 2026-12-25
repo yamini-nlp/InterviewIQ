@@ -4247,4 +4247,3 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
     </div>
   );
 }
-```
