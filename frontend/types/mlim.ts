@@ -163,9 +163,6 @@ export interface MLIMAnalyzeRequest {
   question_text: string;
   answer_text: string;
   job_role: string;
-  context_utterances: string[];
-  interaction_history: InteractionEntry[];
-  prior_goal_state: GoalState | null;
   face_snapshot: Record<string, unknown> | null;
   voice_features: Record<string, unknown> | null;
 }
