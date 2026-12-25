@@ -3,6 +3,7 @@ import logging
 from typing import Dict, List, Optional, Tuple
 
 from app.config import settings
+from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.services.mlim.explain import feature_attribution, counterfactual_explanation
 from app.core import metrics
@@ -173,9 +174,11 @@ def _build_prompt(
 affective (Layer 1), pragmatic (Layer 2), and goal-state (Layer 3) signals into a distribution
 over the speaker's underlying communicative intent for this turn.
 
-Job Role: {job_role}
+{USER_TEXT_NOTICE}
+
+Job Role: {delimit(job_role)}
 Current Question: "{question_text}"
-Current Utterance: "{utterance}"
+Current Utterance: {delimit(utterance)}
 
 Affective signals (Layer 1): sentiment={asl.sentiment}, valence={asl.valence:.2f}, arousal={asl.arousal:.2f}, affective_masking_detected={asl.affective_masking_detected}
 Pragmatic signals (Layer 2): primary_speech_act={pel.primary_speech_act}, sarcasm_detected={pel.sarcasm_detected}, pragmatic_inversion={pel.pragmatic_inversion}, is_face_saving={pel.is_face_saving}, is_requesting_challenge={pel.is_requesting_challenge}, is_signaling_confusion={pel.is_signaling_confusion}, is_seeking_validation={pel.is_seeking_validation}, is_committing_to_retry={pel.is_committing_to_retry}
