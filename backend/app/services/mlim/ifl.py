@@ -183,6 +183,8 @@ Current Utterance: {delimit(utterance)}
 Affective signals (Layer 1): sentiment={asl.sentiment}, valence={asl.valence:.2f}, arousal={asl.arousal:.2f}, affective_masking_detected={asl.affective_masking_detected}
 Pragmatic signals (Layer 2): primary_speech_act={pel.primary_speech_act}, sarcasm_detected={pel.sarcasm_detected}, pragmatic_inversion={pel.pragmatic_inversion}, is_face_saving={pel.is_face_saving}, is_requesting_challenge={pel.is_requesting_challenge}, is_signaling_confusion={pel.is_signaling_confusion}, is_seeking_validation={pel.is_seeking_validation}, is_committing_to_retry={pel.is_committing_to_retry}
 Goal-state signals (Layer 3): dominant_goal={gstl.dominant_goal}, session_trajectory={gstl.session_trajectory}, goal_drift_detected={gstl.goal_drift_detected}, engagement_level={gstl.engagement_level:.2f}, stress_indicators={gstl.stress_indicators:.2f}
+Gricean maxims violated: {", ".join(k for k, v in pel.maxim_violations.items() if v) or "none"}
+Implicature: {delimit(pel.gricean_implicature)}
 
 Estimate a probability distribution over the following candidate intent labels, reflecting what
 the speaker most plausibly meant by this utterance:
@@ -216,6 +218,7 @@ def _detect_failure_mode(
     gstl: GSTLOutput,
     entropy_value: float,
     max_entropy: float,
+    model_available: bool = True,
 ) -> Tuple[str, Optional[str]]:
     if intent_label == "off_topic" and intent_confidence > 0.4:
         return (
@@ -235,7 +238,7 @@ def _detect_failure_mode(
             "Session-level goal drift was detected while the turn-level intent remains ambiguous.",
         )
 
-    if max_entropy > 0 and entropy_value > max_entropy * 0.9:
+    if model_available and max_entropy > 0 and entropy_value > max_entropy * 0.9:
         return (
             "high_ambiguity",
             "The intent distribution is close to uniform across all candidate labels.",
@@ -276,11 +279,16 @@ async def _compute_ifl_impl(
 ) -> IFLOutput:
     feature_vector = build_feature_vector(asl, pel, gstl, longitudinal_history)
 
+    model_available = True
     try:
         prompt = _build_prompt(utterance, question_text, job_role, asl, pel, gstl)
         data = await call_groq_json(prompt, model=FAST_MODEL)
-        raw_distribution = _normalize_distribution(data.get("intent_distribution", {}))
+        scores = data.get("intent_distribution")
+        if not isinstance(scores, dict) or not any(_safe_float(scores.get(label)) > 0 for label in INTENT_LABELS):
+            raise ValueError("IFL returned no usable intent distribution")
+        raw_distribution = _normalize_distribution(scores)
     except Exception as e:
+        model_available = False
         logger.warning(f"IFL LLM pass failed, falling back to uniform prior: {e}")
         raw_distribution = _uniform_intent_distribution()
 
@@ -290,7 +298,7 @@ async def _compute_ifl_impl(
     max_entropy = math.log(len(INTENT_LABELS))
 
     should_solicit_clarification = (
-        entropy_value > settings.mlim_clarification_entropy_threshold
+        (model_available and entropy_value > settings.mlim_clarification_entropy_threshold)
         or intent_label == "expressing_confusion"
     )
     clarification_prompt = (
@@ -300,7 +308,7 @@ async def _compute_ifl_impl(
     )
 
     failure_mode_detected, failure_mode_explanation = _detect_failure_mode(
-        intent_label, intent_confidence, pel, gstl, entropy_value, max_entropy
+        intent_label, intent_confidence, pel, gstl, entropy_value, max_entropy, model_available
     )
 
     attributions = feature_attribution(
