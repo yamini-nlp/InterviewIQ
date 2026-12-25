@@ -3,6 +3,7 @@ import re
 import logging
 from typing import Optional, Tuple, Dict
 
+from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.models.mlim import ASLOutput
 from app.core import metrics
@@ -122,17 +123,19 @@ def _build_llm_prompt(
     if face_snapshot:
         dominant = face_snapshot.get("dominantExpression", "neutral")
         confidence = _safe_float(face_snapshot.get("confidence", 0))
-        face_str = f"\nFacial expression data: dominant={dominant} (confidence={confidence:.2f})"
+        face_str = f"\nFacial expression data: dominant={delimit(dominant)} (confidence={confidence:.2f})"
 
     voice_str = ""
     if voice_features:
         pace = voice_features.get("pace", "unknown")
         energy = _safe_float(voice_features.get("energy", 0))
-        voice_str = f"\nVoice features: pace={pace}, energy={energy:.2f}"
+        voice_str = f"\nVoice features: pace={delimit(pace)}, energy={energy:.2f}"
 
     return f"""You are an affective computing system. Analyze this utterance for sentiment and dimensional affect.
 
-Utterance: "{utterance}"{face_str}{voice_str}
+{USER_TEXT_NOTICE}
+
+Utterance: {delimit(utterance)}{face_str}{voice_str}
 
 A deterministic lexicon pass independently estimated sentiment="{lexicon_sentiment}" with a normalized polarity score of {lexicon_score:.2f} (range -1.0 to 1.0). Use this as a weak prior, not ground truth; override it if the pragmatic or contextual meaning differs (e.g. sarcasm, negation, mixed affect).
 
