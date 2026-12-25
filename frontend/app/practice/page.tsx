@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/Badge";
 import { useToast } from "@/hooks/useToast";
 import { useMLIM } from "@/hooks/useMLIM";
 import { useCheatingDetection } from "@/hooks/useCheatingDetection";
+import { useCountdown } from "@/hooks/useCountdown";
 import { unlockSpeechSynthesis } from "@/lib/speech";
 import type { FinalizeReason } from "@/hooks/useInterviewVoiceInput";
 import { ChevronRight, AlertTriangle, Keyboard, Mic, Volume2, VolumeX, SkipForward, Play } from "lucide-react";
@@ -37,6 +38,7 @@ export default function Practice() {
   const [timerKey, setTimerKey] = useState(0);
   const [timerActive, setTimerActive] = useState(false);
   const [inputMode, setInputMode] = useState<InputMode>("text");
+  const [voiceLimit, setVoiceLimit] = useState(ANSWER_TIME_LIMIT_SECONDS);
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [avatarSpeaking, setAvatarSpeaking] = useState(false);
@@ -50,7 +52,12 @@ export default function Practice() {
   const lastAnswerRef = useRef("");
   const submittingRef = useRef(false);
   const mlim = useMLIM();
+  const countdownRunning = started && timerActive && !loading && !feedback && !feedbackError;
   const cheating = useCheatingDetection(started, micStreamRef, videoStreamRef, session?.session_id);
+  const { secondsLeft, reset: resetCountdown } = useCountdown(
+    ANSWER_TIME_LIMIT_SECONDS,
+    countdownRunning && !cheating.suspended
+  );
 
   useEffect(() => {
     setCurrentIndex(startIndex);
@@ -145,6 +152,8 @@ export default function Practice() {
       setFeedback(null);
       setFeedbackError(null);
       setTimerKey((k) => k + 1);
+      resetCountdown();
+      setVoiceLimit(ANSWER_TIME_LIMIT_SECONDS);
       setTimerActive(false);
       speak(next.text);
       cheating.flushEvents(session.session_id);
@@ -168,6 +177,16 @@ export default function Practice() {
     handleSubmit(ans);
   }, [handleSubmit]);
 
+  useEffect(() => {
+    if (countdownRunning && secondsLeft === 0 && inputMode === "text") handleTimeout();
+  }, [countdownRunning, secondsLeft, inputMode, handleTimeout]);
+
+  const selectVoiceMode = () => {
+    if (inputMode === "voice") return;
+    setVoiceLimit(Math.max(1, secondsLeft));
+    setInputMode("voice");
+  };
+
   if (sessionError) {
     return (
       <div className="min-h-screen bg-neutral-50 pt-24 px-6">
@@ -183,7 +202,7 @@ export default function Practice() {
   const showResult = loading || !!feedback || !!feedbackError;
 
   return (
-    <div className="min-h-screen bg-neutral-50 flex flex-col overflow-hidden">
+    <div className="min-h-screen bg-neutral-50 flex flex-col lg:overflow-hidden">
 
       {cheating.showWarning && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 bg-error-500/90 backdrop-blur-sm text-white px-4 py-2.5 rounded-xl shadow-lg border border-error-400/50 animate-fade-in">
@@ -212,10 +231,10 @@ export default function Practice() {
         </div>
       )}
 
-      <main className="flex-1 pt-16 flex overflow-hidden" style={{ height: "calc(100vh - 64px)" }}>
-        <div className="flex w-full h-full">
+      <main className="flex-1 pt-16 flex lg:h-[calc(100vh-64px)] lg:overflow-hidden">
+        <div className="flex w-full flex-col lg:h-full lg:flex-row">
           <div className="flex-1 flex flex-col p-3 gap-3 min-w-0">
-            <div className="relative flex-1 min-h-0 rounded-2xl overflow-hidden">
+            <div className="relative flex-1 min-h-[240px] rounded-2xl overflow-hidden lg:min-h-0">
               <VideoPanel
                 isSpeaking={voiceListening}
                 mlimAnalysis={mlim.latestAnalysis}
@@ -259,7 +278,7 @@ export default function Practice() {
                         <button onClick={() => setInputMode("text")} className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[9px] font-mono border transition-all active:scale-95 ${inputMode === "text" ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-neutral-100 border-neutral-200 text-neutral-500"}`}>
                           <Keyboard size={9} /> TEXT
                         </button>
-                        <button onClick={() => setInputMode("voice")} className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[9px] font-mono border transition-all active:scale-95 ${inputMode === "voice" ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-neutral-100 border-neutral-200 text-neutral-500"}`}>
+                        <button onClick={selectVoiceMode} className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[9px] font-mono border transition-all active:scale-95 ${inputMode === "voice" ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-neutral-100 border-neutral-200 text-neutral-500"}`}>
                           <Mic size={9} /> VOICE
                         </button>
                       </div>
@@ -273,7 +292,7 @@ export default function Practice() {
                         </button>
                         {timerActive && inputMode === "text" && (
                           <div className="w-28">
-                            <TimerBar key={timerKey} paused={cheating.suspended} duration={ANSWER_TIME_LIMIT_SECONDS} onTimeout={handleTimeout} />
+                            <TimerBar key={timerKey} duration={ANSWER_TIME_LIMIT_SECONDS} remaining={secondsLeft} />
                           </div>
                         )}
                       </div>
@@ -299,7 +318,7 @@ export default function Practice() {
                       <VoiceAnswerPanel
                         active={timerActive}
                         resetKey={timerKey}
-                        timeLimitSeconds={ANSWER_TIME_LIMIT_SECONDS}
+                        timeLimitSeconds={voiceLimit}
                         paused={cheating.suspended}
                         onFinalize={handleVoiceFinalize}
                         onListeningChange={setVoiceListening}
@@ -327,7 +346,7 @@ export default function Practice() {
             </div>
           </div>
 
-          <div className="w-60 flex-shrink-0 border-l border-neutral-200 p-2.5 pt-3 overflow-hidden flex flex-col bg-neutral-100">
+          <div className="w-full flex-shrink-0 border-t border-neutral-200 p-2.5 pt-3 flex flex-col bg-neutral-100 lg:w-60 lg:border-l lg:border-t-0 lg:overflow-hidden">
             <LiveAnalyticsPanel
               mlimAnalysis={mlim.latestAnalysis}
               mlimAnalyzing={mlim.isAnalyzing}
