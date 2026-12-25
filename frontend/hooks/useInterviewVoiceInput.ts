@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { transcribeAudio } from "@/lib/api";
+import { requestMedia } from "@/lib/media-permission";
 
 export type VoiceAnswerPhase =
   | "idle"
   | "listening"
   | "finalizing"
   | "completed"
+  | "transcribe_failed"
   | "mic_error"
   | "unsupported";
 
@@ -16,6 +18,7 @@ export type FinalizeReason = "done" | "voice_command" | "timeout" | "error" | "e
 interface UseInterviewVoiceInputOptions {
   timeLimitSeconds: number;
   onFinalize: (answer: string, reason: FinalizeReason) => void;
+  voiceCommands?: boolean;
 }
 
 interface UseInterviewVoiceInputResult {
@@ -31,6 +34,8 @@ interface UseInterviewVoiceInputResult {
   streamRef: MutableRefObject<MediaStream | null>;
   begin: () => Promise<void>;
   done: () => void;
+  retryTranscription: () => void;
+  skipTranscription: () => void;
   reset: () => void;
   isPaused: boolean;
   pause: () => void;
@@ -56,7 +61,6 @@ const COMPLETION_PHRASES = new Set([
   "i'm finished",
   "im finished",
   "i am finished",
-  "done",
 ]);
 
 function pickSupportedMimeType(): string | undefined {
@@ -99,6 +103,7 @@ function stripTrailingCompletionPhrase(text: string): string {
 export function useInterviewVoiceInput({
   timeLimitSeconds,
   onFinalize,
+  voiceCommands = false,
 }: UseInterviewVoiceInputOptions): UseInterviewVoiceInputResult {
   const [phase, setPhase] = useState<VoiceAnswerPhase>("idle");
   const [secondsRemaining, setSecondsRemaining] = useState(timeLimitSeconds);
@@ -120,6 +125,10 @@ export function useInterviewVoiceInput({
   const recognitionRef = useRef<any>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const failedBlobRef = useRef<Blob | null>(null);
+  const reasonRef = useRef<FinalizeReason>("done");
+  const voiceCommandsRef = useRef(voiceCommands);
+  voiceCommandsRef.current = voiceCommands;
   const mimeTypeRef = useRef<string | undefined>(undefined);
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -221,42 +230,77 @@ export function useInterviewVoiceInput({
     };
   }, [fullCleanup]);
 
+  const complete = useCallback(
+    (answer: string) => {
+      failedBlobRef.current = null;
+      setPhaseSafe("completed");
+      onFinalizeRef.current(answer, reasonRef.current);
+    },
+    [setPhaseSafe]
+  );
+
+  const transcribe = useCallback(
+    (blob: Blob, localAnswer: string) => {
+      setPhaseSafe("finalizing");
+      transcribeAudio(blob)
+        .then(({ transcript }) => {
+          if (!mountedRef.current) return;
+          const text = transcript || "";
+          const cleaned = voiceCommandsRef.current ? stripTrailingCompletionPhrase(text) : text.trim();
+          complete(cleaned.trim() ? cleaned : localAnswer);
+        })
+        .catch(() => {
+          if (!mountedRef.current) return;
+          if (localAnswer) {
+            complete(localAnswer);
+            return;
+          }
+          failedBlobRef.current = blob;
+          setPhaseSafe("transcribe_failed");
+        });
+    },
+    [complete, setPhaseSafe]
+  );
+
   const finalize = useCallback(
     (reason: FinalizeReason) => {
       if (finalizedRef.current) return;
       finalizedRef.current = true;
+      reasonRef.current = reason;
       pausedAtRef.current = null;
       setIsPaused(false);
       clearTimer();
       stopRecognition();
       setPhaseSafe("finalizing");
 
-      const localAnswer = stripTrailingCompletionPhrase(
-        `${finalTranscriptRef.current} ${interimTranscriptRef.current}`.trim()
-      );
+      const heard = `${finalTranscriptRef.current} ${interimTranscriptRef.current}`.trim();
+      const localAnswer = voiceCommandsRef.current ? stripTrailingCompletionPhrase(heard) : heard;
 
       stopMediaRecorderAsync()
+        .catch(() => null)
         .then((blob) => {
           releaseStream();
           releaseAudioGraph();
+          if (!mountedRef.current) return;
           if (!blob || blob.size < 512) {
-            return localAnswer;
+            complete(localAnswer);
+            return;
           }
-          return transcribeAudio(blob)
-            .then(({ transcript }) => {
-              const cleaned = stripTrailingCompletionPhrase(transcript || "");
-              return cleaned.trim() ? cleaned : localAnswer;
-            })
-            .catch(() => localAnswer);
-        })
-        .catch(() => localAnswer)
-        .then((finalAnswer) => {
-          setPhaseSafe("completed");
-          onFinalizeRef.current(finalAnswer || "", reason);
+          transcribe(blob, localAnswer);
         });
     },
-    [clearTimer, stopRecognition, stopMediaRecorderAsync, releaseStream, releaseAudioGraph, setPhaseSafe]
+    [clearTimer, stopRecognition, stopMediaRecorderAsync, releaseStream, releaseAudioGraph, setPhaseSafe, complete, transcribe]
   );
+
+  const retryTranscription = useCallback(() => {
+    if (phaseRef.current === "transcribe_failed" && failedBlobRef.current) {
+      transcribe(failedBlobRef.current, "");
+    }
+  }, [transcribe]);
+
+  const skipTranscription = useCallback(() => {
+    if (phaseRef.current === "transcribe_failed") complete("");
+  }, [complete]);
 
   const startRecognition = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
@@ -273,7 +317,7 @@ export function useInterviewVoiceInput({
         const piece: string = result[0].transcript;
         if (result.isFinal) {
           const normalized = normalizeChunk(piece);
-          if (COMPLETION_PHRASES.has(normalized)) {
+          if (voiceCommandsRef.current && COMPLETION_PHRASES.has(normalized)) {
             if (phaseRef.current === "listening") {
               finalize("voice_command");
             }
@@ -348,7 +392,7 @@ export function useInterviewVoiceInput({
       if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
         throw new Error("unsupported");
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await requestMedia({ audio: true });
       if (!mountedRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         beginningRef.current = false;
@@ -466,6 +510,7 @@ export function useInterviewVoiceInput({
     finalTranscriptRef.current = "";
     interimTranscriptRef.current = "";
     chunksRef.current = [];
+    failedBlobRef.current = null;
     setLiveTranscript("");
     setMicError(null);
     setSecondsRemaining(timeLimitSeconds);
@@ -485,6 +530,8 @@ export function useInterviewVoiceInput({
     streamRef,
     begin,
     done,
+    retryTranscription,
+    skipTranscription,
     reset,
     isPaused,
     pause,
