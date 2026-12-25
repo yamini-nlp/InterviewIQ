@@ -83,6 +83,7 @@ export default function Register() {
               <label className="block text-sm text-neutral-500 mb-1.5 font-mono">PASSWORD</label>
               <input
                 type="password"
+                maxLength={72}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 onBlur={() => setPasswordTouched(true)}
