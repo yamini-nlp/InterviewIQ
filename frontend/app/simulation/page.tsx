@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { useToast } from "@/hooks/useToast";
 import { useMLIM } from "@/hooks/useMLIM";
 import { useCheatingDetection } from "@/hooks/useCheatingDetection";
+import { useCountdown } from "@/hooks/useCountdown";
 import { unlockSpeechSynthesis } from "@/lib/speech";
 import type { FinalizeReason } from "@/hooks/useInterviewVoiceInput";
 import { Loader2, ChevronRight, AlertTriangle, Send, Keyboard, Mic, Volume2, SkipForward, Play } from "lucide-react";
@@ -41,6 +42,7 @@ export default function Simulation() {
   const [answered, setAnswered] = useState(false);
   const [generatingReport, setGeneratingReport] = useState(false);
   const [inputMode, setInputMode] = useState<InputMode>("text");
+  const [voiceLimit, setVoiceLimit] = useState(ANSWER_TIME_LIMIT_SECONDS);
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [avatarSpeaking, setAvatarSpeaking] = useState(false);
@@ -55,6 +57,11 @@ export default function Simulation() {
   const submittingRef = useRef(false);
   const mlim = useMLIM();
   const cheating = useCheatingDetection(started, audioStreamRef, videoStreamRef, session?.session_id);
+  const countdownRunning = started && timerActive && !answered && !loading;
+  const { secondsLeft, reset: resetCountdown } = useCountdown(
+    ANSWER_TIME_LIMIT_SECONDS,
+    countdownRunning && !cheating.suspended
+  );
 
   useEffect(() => {
     setCurrentIndex(startIndex);
@@ -170,6 +177,8 @@ export default function Simulation() {
       setAnswer("");
       setAnswered(false);
       setTimerKey((k) => k + 1);
+      resetCountdown();
+      setVoiceLimit(ANSWER_TIME_LIMIT_SECONDS);
       setTimerActive(false);
       setMessages((m) => [...m, { role: "ai", text: next.text }]);
       speakText(next.text);
@@ -202,6 +211,16 @@ export default function Simulation() {
     const ans = finalAnswer.trim() || "(No answer provided)";
     handleSubmit(ans);
   }, [handleSubmit]);
+
+  useEffect(() => {
+    if (countdownRunning && secondsLeft === 0 && inputMode === "text") handleTimeout();
+  }, [countdownRunning, secondsLeft, inputMode, handleTimeout]);
+
+  const selectVoiceMode = () => {
+    if (inputMode === "voice") return;
+    setVoiceLimit(Math.max(1, secondsLeft));
+    setInputMode("voice");
+  };
 
   if (sessionError) {
     return (
@@ -260,10 +279,10 @@ export default function Simulation() {
         </div>
       )}
 
-      <main className="flex-1 pt-16 flex overflow-hidden" style={{ height: "calc(100vh - 64px)" }}>
-        <div className="flex w-full h-full">
+      <main className="flex-1 pt-16 flex lg:h-[calc(100vh-64px)] lg:overflow-hidden">
+        <div className="flex w-full flex-col lg:h-full lg:flex-row">
           <div className="flex-1 flex flex-col p-4 gap-3 min-w-0">
-            <div className="relative flex-1 min-h-0 rounded-2xl overflow-hidden">
+            <div className="relative flex-1 min-h-[240px] rounded-2xl overflow-hidden lg:min-h-0">
               <VideoPanel
                 isSpeaking={voiceListening}
                 mlimAnalysis={mlim.latestAnalysis}
@@ -298,7 +317,7 @@ export default function Simulation() {
               </div>
             </div>
 
-            <div className="glass rounded-2xl overflow-hidden flex-shrink-0 transition-shadow duration-300 hover:shadow-lg" style={{ height: "220px" }}>
+            <div className="glass rounded-2xl flex-shrink-0 transition-shadow duration-300 hover:shadow-lg lg:h-[220px] lg:overflow-hidden">
               <div className="flex items-start gap-3 px-4 pt-3 pb-2 border-b border-neutral-200">
                 <span className="text-[10px] text-neutral-600 font-mono mt-0.5 flex-shrink-0">Q{currentIndex + 1}</span>
                 <p className="text-sm text-neutral-800 leading-snug line-clamp-2">{current?.text}</p>
@@ -328,7 +347,7 @@ export default function Simulation() {
                       <Keyboard size={10} /> TEXT
                     </button>
                     <button
-                      onClick={() => setInputMode("voice")}
+                      onClick={selectVoiceMode}
                       className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono border transition-all active:scale-95 ${inputMode === "voice" ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-neutral-100 border-neutral-200 text-neutral-500 hover:text-neutral-700"}`}
                     >
                       <Mic size={10} /> VOICE
@@ -346,7 +365,7 @@ export default function Simulation() {
                     )}
                     {timerActive && !answered && inputMode === "text" && (
                       <div className="w-28">
-                        <TimerBar key={timerKey} paused={cheating.suspended} duration={ANSWER_TIME_LIMIT_SECONDS} onTimeout={handleTimeout} />
+                        <TimerBar key={timerKey} duration={ANSWER_TIME_LIMIT_SECONDS} remaining={secondsLeft} />
                       </div>
                     )}
                     <span className="text-[10px] text-neutral-600 font-mono">{currentIndex + 1}/{questions.length}</span>
@@ -400,7 +419,7 @@ export default function Simulation() {
                       <VoiceAnswerPanel
                         active={timerActive}
                         resetKey={timerKey}
-                        timeLimitSeconds={ANSWER_TIME_LIMIT_SECONDS}
+                        timeLimitSeconds={voiceLimit}
                         paused={cheating.suspended}
                         onFinalize={handleVoiceFinalize}
                         onListeningChange={setVoiceListening}
@@ -426,7 +445,7 @@ export default function Simulation() {
             </div>
           </div>
 
-          <div className="w-64 flex-shrink-0 border-l border-neutral-200 p-3 pt-4 overflow-hidden flex flex-col bg-neutral-100">
+          <div className="w-full flex-shrink-0 border-t border-neutral-200 p-3 pt-4 flex flex-col bg-neutral-100 lg:w-64 lg:border-l lg:border-t-0 lg:overflow-hidden">
             <LiveAnalyticsPanel
               mlimAnalysis={mlim.latestAnalysis}
               mlimAnalyzing={mlim.isAnalyzing}
