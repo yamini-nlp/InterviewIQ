@@ -22,7 +22,7 @@ def feature_attribution(
         if not label_weights:
             continue
         weight = label_weights.get(predicted_label)
-        if weight is None:
+        if weight is None or value == 0:
             continue
         contribution = weight * value
         attributions.append(
@@ -77,11 +77,25 @@ Respond ONLY in this exact JSON format:
 
 
 def _fallback_counterfactual(analysis: MLIMAnalysis) -> str:
-    alternative_label = _alternative_label(analysis)
-    return (
-        "If the stress indicators had instead been lower, "
-        f"the predicted intent would likely have been {alternative_label}."
-    )
+    ifl = analysis.ifl
+    if not ifl.model_available:
+        return "No counterfactual is available because the intent model did not respond for this answer."
+    if not ifl.attributions:
+        return (
+            f"No single rule-weighted signal drove the {ifl.intent_label} prediction; "
+            f"the closest alternative was {_alternative_label(analysis)}."
+        )
+
+    top = ifl.attributions[0]
+    boost = 1.0 + top.weight * max(0.0, min(1.0, top.value))
+    adjusted = dict(ifl.intent_distribution)
+    adjusted[ifl.intent_label] = adjusted.get(ifl.intent_label, 0.0) / boost
+    new_label = max(adjusted, key=adjusted.get)
+    signal = top.feature.removeprefix("is_").replace("_", " ")
+
+    if new_label == ifl.intent_label:
+        return f"Even if the {signal} signal had been absent, the predicted intent would still be {new_label}."
+    return f"If the {signal} signal had been absent, the predicted intent would have been {new_label}."
 
 
 async def counterfactual_explanation(analysis: MLIMAnalysis) -> str:
