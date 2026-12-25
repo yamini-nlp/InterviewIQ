@@ -41,6 +41,7 @@ class ASLOutput(BaseModel):
     lexicon_sentiment: str
     lexicon_confidence: float
     lexicon_llm_disagreement: bool
+    model_available: bool = True
 
 
 class PELOutput(BaseModel):
@@ -60,6 +61,7 @@ class PELOutput(BaseModel):
     maxim_violations: Dict[str, bool] = {}
     gricean_implicature: str
     pragmatic_context_label: str
+    model_available: bool = True
 
 
 class GSTLOutput(BaseModel):
@@ -75,6 +77,7 @@ class GSTLOutput(BaseModel):
     hiring_readiness_signal: Optional[str] = None
     belief_update_trace: Dict[str, Any] = {}
     goal_drift_kl_divergence: float = 0.0
+    model_available: bool = True
 
 
 class FeatureAttribution(BaseModel):
@@ -98,6 +101,7 @@ class IFLOutput(BaseModel):
     failure_mode_explanation: Optional[str] = None
     attributions: List[FeatureAttribution] = []
     counterfactual: str = ""
+    model_available: bool = True
 
 
 class MLIMAnalysis(BaseModel):
