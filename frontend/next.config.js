@@ -2,6 +2,9 @@ const backendUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const nextConfig = {
   output: "standalone",
+  experimental: {
+    proxyTimeout: 120000,
+  },
   env: {
     NEXT_PUBLIC_API_URL: backendUrl,
   },
