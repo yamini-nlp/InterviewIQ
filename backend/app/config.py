@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
+    refresh_reuse_grace_seconds: int = 20
     rate_limit_login: int = 5
     rate_limit_window_seconds: int = 60
     account_lockout_threshold: int = 5
