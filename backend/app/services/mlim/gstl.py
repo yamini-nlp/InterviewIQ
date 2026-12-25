@@ -7,6 +7,7 @@ from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.models.mlim import ASLOutput, PELOutput, GSTLOutput, GoalState, InteractionEntry
 from app.core import metrics
+from app.services.mlim.coerce import clamp, safe_dict, safe_float
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,14 @@ TRANSITION_MATRIX: Dict[str, Dict[str, float]] = {
 }
 
 GOAL_DRIFT_KL_THRESHOLD = 0.5
+VALID_TRAJECTORIES = ("improving", "declining", "stable", "volatile", "insufficient_data")
+VALID_ACTIONS = ("encourage", "challenge", "clarify", "simplify", "validate", "escalate_difficulty")
+VALID_HIRING_SIGNALS = ("strong_yes", "lean_yes", "neutral", "lean_no", "strong_no")
+
+
+def _choice(value, allowed, default: str) -> str:
+    text = str(value).strip().lower()
+    return text if text in allowed else default
 
 
 def _uniform_prior() -> Dict[str, float]:
@@ -73,15 +82,8 @@ def _normalize(dist: Dict[str, float]) -> Dict[str, float]:
     return {k: max(v, 0.0) / total for k, v in dist.items()}
 
 
-def _safe_float(value, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
 def update_belief(prior: Dict[str, float], likelihoods: Dict[str, float]) -> Dict[str, float]:
-    prior = {g: max(_safe_float(prior.get(g, 0.0)), 0.0) for g in GOAL_KEYS}
+    prior = {g: max(safe_float(prior.get(g, 0.0)), 0.0) for g in GOAL_KEYS}
     if sum(prior.values()) <= 0:
         prior = _uniform_prior()
 
@@ -90,7 +92,7 @@ def update_belief(prior: Dict[str, float], likelihoods: Dict[str, float]) -> Dic
         predicted = sum(
             TRANSITION_MATRIX[g_prime][g] * prior[g_prime] for g_prime in GOAL_KEYS
         )
-        likelihood = max(_safe_float(likelihoods.get(g, 0.0)), 1e-6)
+        likelihood = max(safe_float(likelihoods.get(g, 0.0)), 1e-6)
         unnormalized[g] = likelihood * predicted
 
     return _normalize(unnormalized)
@@ -100,10 +102,10 @@ def kl_divergence(p: Dict[str, float], q: Dict[str, float]) -> float:
     eps = 1e-10
     total = 0.0
     for k in GOAL_KEYS:
-        pk = max(_safe_float(p.get(k, 0.0)), 0.0)
+        pk = max(safe_float(p.get(k, 0.0)), 0.0)
         if pk <= 0.0:
             continue
-        qk = max(_safe_float(q.get(k, 0.0)), eps)
+        qk = max(safe_float(q.get(k, 0.0)), eps)
         total += pk * math.log(pk / qk)
     return total
 
@@ -135,7 +137,7 @@ async def _get_observation_likelihoods(
 {USER_TEXT_NOTICE}
 
 Job Role: {delimit(job_role)}
-Current Question: "{question_text}"
+Current Question: {delimit(question_text)}
 Current Utterance: {delimit(utterance)}
 
 Affective signals: valence={asl.valence:.2f}, arousal={asl.arousal:.2f}, sentiment={asl.sentiment}
@@ -157,8 +159,10 @@ Respond ONLY in this exact JSON format:
 }}"""
 
     data = await call_groq_json(prompt, model=FAST_MODEL)
-    raw = data.get("likelihoods", {})
-    return {g: max(0.0, min(1.0, _safe_float(raw.get(g, 0.1), 0.1))) for g in GOAL_KEYS}
+    raw = safe_dict(data.get("likelihoods"))
+    if not any(safe_float(raw.get(g)) > 0 for g in GOAL_KEYS):
+        raise ValueError("GSTL returned no usable likelihoods")
+    return {g: max(0.0, min(1.0, safe_float(raw.get(g, 0.1), 0.1))) for g in GOAL_KEYS}
 
 
 async def _get_derived_signals(
@@ -174,7 +178,7 @@ async def _get_derived_signals(
     history_str = ""
     horizon = settings.mlim_context_horizon_k
     for entry in interaction_history[-horizon:]:
-        history_str += f"Q: {entry.question}\nA: {delimit(entry.answer)}\nScore: {entry.score}/10\n\n"
+        history_str += f"Q: {delimit(entry.question)}\nA: {delimit(entry.answer)}\nScore: {entry.score}/10\n\n"
 
     prior_str = ""
     if prior_goal_state:
@@ -191,7 +195,7 @@ async def _get_derived_signals(
 {USER_TEXT_NOTICE}
 
 Job Role: {delimit(job_role)}
-Current Question: "{question_text}"
+Current Question: {delimit(question_text)}
 Current Utterance: {delimit(utterance)}
 
 Verified goal belief distribution: {belief_str}
@@ -213,7 +217,7 @@ Respond ONLY in this exact JSON format:
   "hiring_readiness_signal": "strong_yes|lean_yes|neutral|lean_no|strong_no"
 }}"""
 
-    return await call_groq_json(prompt, model=FAST_MODEL)
+    return await call_groq_json(prompt, model=REASONING_MODEL)
 
 
 async def compute_gstl(
@@ -260,6 +264,7 @@ async def _compute_gstl_impl(
     else:
         prior = _uniform_prior()
 
+    model_available = True
     try:
         likelihoods = await _get_observation_likelihoods(
             utterance, job_role, question_text, asl, pel
@@ -267,6 +272,7 @@ async def _compute_gstl_impl(
     except Exception as e:
         logger.warning(f"GSTL observation model LLM pass failed, using neutral likelihoods: {e}")
         likelihoods = {g: 0.2 for g in GOAL_KEYS}
+        model_available = False
 
     posterior = update_belief(prior, likelihoods)
     dominant_goal = max(posterior, key=posterior.get)
@@ -296,17 +302,15 @@ async def _compute_gstl_impl(
     except Exception as e:
         logger.warning(f"GSTL derived-signal LLM pass failed, using defaults: {e}")
         derived = {}
+        model_available = False
 
-    session_trajectory = derived.get("session_trajectory", "insufficient_data")
-    engagement_level = max(0.0, min(1.0, _safe_float(derived.get("engagement_level", 0.5), 0.5)))
-    stress_indicators = max(0.0, min(1.0, _safe_float(derived.get("stress_indicators", 0.3), 0.3)))
-    readiness_estimate = max(0.0, min(1.0, _safe_float(derived.get("readiness_estimate", 0.5), 0.5)))
-    recommended_system_action = derived.get("recommended_system_action", "encourage")
-
-    hiring_signal = derived.get("hiring_readiness_signal", "neutral")
-    valid_signals = {"strong_yes", "lean_yes", "neutral", "lean_no", "strong_no"}
-    if hiring_signal not in valid_signals:
-        hiring_signal = "neutral"
+    derived = safe_dict(derived)
+    session_trajectory = _choice(derived.get("session_trajectory"), VALID_TRAJECTORIES, "insufficient_data")
+    engagement_level = clamp(derived.get("engagement_level"), 0.0, 1.0, 0.5)
+    stress_indicators = clamp(derived.get("stress_indicators"), 0.0, 1.0, 0.3)
+    readiness_estimate = clamp(derived.get("readiness_estimate"), 0.0, 1.0, 0.5)
+    recommended_system_action = _choice(derived.get("recommended_system_action"), VALID_ACTIONS, "encourage")
+    hiring_signal = _choice(derived.get("hiring_readiness_signal"), VALID_HIRING_SIGNALS, "neutral")
 
     return GSTLOutput(
         dominant_goal=dominant_goal,
@@ -321,4 +325,5 @@ async def _compute_gstl_impl(
         hiring_readiness_signal=hiring_signal,
         belief_update_trace=belief_update_trace,
         goal_drift_kl_divergence=kl_divergence_value,
+        model_available=model_available,
     )
