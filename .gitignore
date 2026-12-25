@@ -5,6 +5,7 @@ __pycache__/
 .next/
 out/
 .env
+.env.frontend
 .env.local
 .env.production
 dist/
