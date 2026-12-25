@@ -6,6 +6,7 @@ import { Mic, MicOff, Loader2, CheckCircle2 } from "lucide-react";
 import { useInterviewVoiceInput, type FinalizeReason } from "@/hooks/useInterviewVoiceInput";
 import { useToast } from "@/hooks/useToast";
 import { cn } from "@/lib/utils";
+import { emptyVoiceStats, rememberVoiceFeatures } from "@/lib/voice-features";
 
 interface VoiceAnswerPanelProps {
   active: boolean;
@@ -40,7 +41,15 @@ export function VoiceAnswerPanel({
 }: VoiceAnswerPanelProps) {
   const { toast } = useToast();
   const [voiceCommands, setVoiceCommands] = useState(false);
-  const voice = useInterviewVoiceInput({ timeLimitSeconds, onFinalize, voiceCommands });
+  const statsRef = useRef(emptyVoiceStats());
+  const handleFinalize = useCallback(
+    (answer: string, reason: FinalizeReason) => {
+      rememberVoiceFeatures(answer, statsRef.current);
+      onFinalize(answer, reason);
+    },
+    [onFinalize]
+  );
+  const voice = useInterviewVoiceInput({ timeLimitSeconds, onFinalize: handleFinalize, voiceCommands });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number | null>(null);
   const lastResetKeyRef = useRef(resetKey);
@@ -62,6 +71,30 @@ export function VoiceAnswerPanel({
     } catch {
     }
   }, []);
+
+  useEffect(() => {
+    if (voice.phase === "idle") statsRef.current = emptyVoiceStats();
+  }, [voice.phase]);
+
+  useEffect(() => {
+    if (!voice.isListening || voice.isPaused) return;
+    let last = Date.now();
+    const interval = setInterval(() => {
+      const now = Date.now();
+      const stats = statsRef.current;
+      stats.speakingMs += now - last;
+      last = now;
+      const analyser = voice.analyserRef.current;
+      if (!analyser) return;
+      const samples = new Uint8Array(analyser.fftSize);
+      analyser.getByteTimeDomainData(samples);
+      let squares = 0;
+      for (let i = 0; i < samples.length; i++) squares += ((samples[i] - 128) / 128) ** 2;
+      stats.energySum += Math.sqrt(squares / samples.length);
+      stats.samples += 1;
+    }, 200);
+    return () => clearInterval(interval);
+  }, [voice.isListening, voice.isPaused, voice.analyserRef]);
 
   useEffect(() => {
     onTranscriptChange?.(voice.liveTranscript);
