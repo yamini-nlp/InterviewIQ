@@ -5,7 +5,6 @@ import json
 import re
 import asyncio
 import logging
-from typing import AsyncGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -131,39 +130,6 @@ async def call_groq_json(
     metrics.record_groq_error(operation="call_groq_json")
     logger.error(f"Groq JSON call failed after {retries} attempts (model={model}): {last_error}")
     raise last_error
-
-
-async def stream_groq(
-    prompt: str,
-    model: str = "openai/gpt-oss-120b",
-    max_tokens: int = 512,
-    temperature: float = 0.5,
-) -> AsyncGenerator[str, None]:
-    client = get_groq_client()
-    try:
-        stream = await asyncio.wait_for(
-            client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": prompt}],
-                max_tokens=max_tokens,
-                temperature=temperature,
-                stream=True,
-                **_reasoning_kwargs(model),
-            ),
-            timeout=10.0,
-        )
-        async for chunk in stream:
-            delta = chunk.choices[0].delta.content
-            if delta:
-                yield delta
-    except asyncio.TimeoutError:
-        metrics.record_groq_error(operation="stream_groq")
-        logger.warning("stream_groq timed out waiting for first chunk")
-        raise
-    except Exception as e:
-        metrics.record_groq_error(operation="stream_groq")
-        logger.error(f"stream_groq call failed (model={model}): {e}", exc_info=True)
-        raise
 
 
 async def transcribe_audio(
