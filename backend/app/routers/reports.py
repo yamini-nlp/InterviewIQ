@@ -13,6 +13,7 @@ from app.auth.dependencies import get_current_user
 from app.core.llm_guard import llm_limit
 from app.core import metrics
 from datetime import datetime, timezone
+import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ CHEATING_EVENT_TYPES = {
     "tab_switch", "copy_paste", "window_blur", "right_click", "devtools_open",
     "multiple_faces", "no_face", "mic_muted", "inactivity",
 }
+MAX_PARALLEL_EVALUATIONS = 3
 
 
 @router.post("/generate/{session_id}")
@@ -51,26 +53,33 @@ async def generate(session_id: str, current_user: dict = Depends(llm_limit("repo
         feedback_by_qid = {f.question_id: f for f in session.feedbacks}
         answer_by_qid = {a.question_id: a for a in session.answers}
 
-        for q in session.questions:
-            answer = answer_by_qid.get(q.id)
-            existing = feedback_by_qid.get(q.id)
-            if answer is None or (existing is not None and existing.score is not None):
-                continue
+        limiter = asyncio.Semaphore(MAX_PARALLEL_EVALUATIONS)
+
+        async def score_question(q):
+            answer = answer_by_qid[q.id]
             if is_skipped_answer(answer.text):
-                feedback_by_qid[q.id] = skipped_feedback(q.id)
-                continue
+                return skipped_feedback(q.id)
             try:
-                feedback_by_qid[q.id] = await evaluate_answer(
-                    question_id=q.id,
-                    question_text=q.text,
-                    category=str(q.category.value),
-                    difficulty=str(q.difficulty.value),
-                    answer_text=answer.text,
-                    job_role=session.job_role,
-                )
+                async with limiter:
+                    return await evaluate_answer(
+                        question_id=q.id,
+                        question_text=q.text,
+                        category=str(q.category.value),
+                        difficulty=str(q.difficulty.value),
+                        answer_text=answer.text,
+                        job_role=session.job_role,
+                    )
             except Exception as eval_err:
                 logger.warning(f"Eval error for question {q.id} in session {session_id}: {eval_err}")
-                feedback_by_qid[q.id] = unscored_feedback(q.id)
+                return unscored_feedback(q.id)
+
+        pending = [
+            q for q in session.questions
+            if q.id in answer_by_qid
+            and (q.id not in feedback_by_qid or feedback_by_qid[q.id].score is None)
+        ]
+        for feedback in await asyncio.gather(*(score_question(q) for q in pending)):
+            feedback_by_qid[feedback.question_id] = feedback
 
         session.feedbacks = list(feedback_by_qid.values())
 
