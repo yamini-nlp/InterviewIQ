@@ -5,37 +5,15 @@ import { cn } from "@/lib/utils";
 
 interface TimerBarProps {
   duration?: number;
-  onTimeout?: () => void;
-  paused?: boolean;
+  remaining: number;
   className?: string;
 }
 
 const ANNOUNCE_THRESHOLDS = [50, 20, 5];
 
-export function TimerBar({ duration = 120, onTimeout, paused = false, className }: TimerBarProps) {
-  const [seconds, setSeconds] = useState(duration);
+export function TimerBar({ duration = 120, remaining: seconds, className }: TimerBarProps) {
   const [announcement, setAnnouncement] = useState("");
-  const onTimeoutRef = useRef(onTimeout);
   const announcedRef = useRef<Set<number>>(new Set());
-
-  useEffect(() => {
-    onTimeoutRef.current = onTimeout;
-  }, [onTimeout]);
-
-  useEffect(() => {
-    setSeconds(duration);
-    announcedRef.current = new Set();
-  }, [duration]);
-
-  useEffect(() => {
-    if (paused) return;
-    if (seconds <= 0) {
-      onTimeoutRef.current?.();
-      return;
-    }
-    const t = setTimeout(() => setSeconds((s) => Math.max(0, s - 1)), 1000);
-    return () => clearTimeout(t);
-  }, [seconds, paused]);
 
   useEffect(() => {
     const pct = Math.round((seconds / duration) * 100);
