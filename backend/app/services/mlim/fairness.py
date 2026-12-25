@@ -2,6 +2,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
+from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.services.mlim_service import run_mlim_pipeline
 from app.models.mlim import FairnessProbeResult
@@ -22,7 +23,9 @@ def _build_style_prompt(base_utterance: str) -> str:
 answer, strictly for internal AI fairness testing. Do not change the underlying meaning, claims,
 or facts of the answer — only vary its surface writing style.
 
-Original answer: "{base_utterance}"
+{USER_TEXT_NOTICE}
+
+Original answer: {delimit(base_utterance)}
 
 Produce four paraphrases of this exact answer, preserving its meaning precisely, in these styles:
 - formal: polished, grammatically formal register
