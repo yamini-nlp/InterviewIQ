@@ -4,7 +4,7 @@ from pydantic import field_validator
 
 class Settings(BaseSettings):
     groq_api_key: str
-    environment: str = "development"
+    environment: str = "production"
     mongodb_url: str = "mongodb://localhost:27017"
     db_name: str = "interviewiq"
     allowed_origins: str = "http://localhost:3000"
@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     mlim_clarification_entropy_threshold: float = 1.5
     mlim_context_horizon_k: int = 5
     metrics_enabled: bool = True
+    metrics_token: str = ""
+    mlim_pipeline_deadline_seconds: float = 60.0
     llm_daily_quota: int = 200
     proxy_shared_secret: str = ""
     backend_proxy_hops: int = 0
