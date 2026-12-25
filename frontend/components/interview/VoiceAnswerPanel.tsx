@@ -17,9 +17,12 @@ interface VoiceAnswerPanelProps {
   onBusyChange?: (busy: boolean) => void;
   streamRef?: MutableRefObject<MediaStream | null>;
   onMicUnavailable?: () => void;
+  onTranscriptChange?: (transcript: string) => void;
+  onTypeInstead?: () => void;
 }
 
 const BAR_COUNT = 28;
+const VOICE_COMMANDS_KEY = "iq_voice_commands";
 const ANNOUNCE_THRESHOLDS = [50, 20, 5];
 
 export function VoiceAnswerPanel({
@@ -32,15 +35,37 @@ export function VoiceAnswerPanel({
   onBusyChange,
   streamRef,
   onMicUnavailable,
+  onTranscriptChange,
+  onTypeInstead,
 }: VoiceAnswerPanelProps) {
   const { toast } = useToast();
-  const voice = useInterviewVoiceInput({ timeLimitSeconds, onFinalize });
+  const [voiceCommands, setVoiceCommands] = useState(false);
+  const voice = useInterviewVoiceInput({ timeLimitSeconds, onFinalize, voiceCommands });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number | null>(null);
   const lastResetKeyRef = useRef(resetKey);
   const erroredNotifiedRef = useRef(false);
   const announcedRef = useRef<Set<number>>(new Set());
   const [announcement, setAnnouncement] = useState("");
+
+  useEffect(() => {
+    try {
+      setVoiceCommands(localStorage.getItem(VOICE_COMMANDS_KEY) === "on");
+    } catch {
+    }
+  }, []);
+
+  const toggleVoiceCommands = useCallback((enabled: boolean) => {
+    setVoiceCommands(enabled);
+    try {
+      localStorage.setItem(VOICE_COMMANDS_KEY, enabled ? "on" : "off");
+    } catch {
+    }
+  }, []);
+
+  useEffect(() => {
+    onTranscriptChange?.(voice.liveTranscript);
+  }, [voice.liveTranscript, onTranscriptChange]);
 
   useEffect(() => {
     onListeningChange?.(voice.isListening);
@@ -152,12 +177,12 @@ export function VoiceAnswerPanel({
   const mm = String(Math.floor(voice.secondsRemaining / 60)).padStart(2, "0");
   const ss = String(voice.secondsRemaining % 60).padStart(2, "0");
   const pct = (voice.secondsRemaining / voice.timeLimitSeconds) * 100;
-  const timeColor = pct > 50 ? "text-success-400" : pct > 20 ? "text-warning-400" : "text-error-400";
+  const timeColor = pct > 50 ? "text-success-600" : pct > 20 ? "text-warning-600" : "text-error-600";
   const progressColor = pct > 50 ? "success" : pct > 20 ? "warning" : "error";
 
   if (voice.phase === "mic_error" || voice.phase === "unsupported") {
     return (
-      <div className="flex items-center gap-2 text-sm text-error-400">
+      <div className="flex items-center gap-2 text-sm text-error-600">
         <MicOff size={14} />
         <span>{voice.micError || "Voice input is unavailable."}</span>
         {voice.phase === "mic_error" && (
@@ -178,9 +203,24 @@ export function VoiceAnswerPanel({
     );
   }
 
+  if (voice.phase === "transcribe_failed") {
+    return (
+      <div className="flex flex-col gap-2 w-full" role="alert">
+        <p className="text-sm text-error-600">Transcription failed. Your recording is still here.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={voice.retryTranscription}>Retry transcription</Button>
+          {onTypeInstead && (
+            <Button size="sm" variant="outline" onClick={onTypeInstead}>Type instead</Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={voice.skipTranscription}>Submit as unanswered</Button>
+        </div>
+      </div>
+    );
+  }
+
   if (voice.phase === "completed") {
     return (
-      <div className="flex items-center gap-2 text-sm text-success-400" role="status" aria-live="polite">
+      <div className="flex items-center gap-2 text-sm text-success-600" role="status" aria-live="polite">
         <CheckCircle2 size={14} />
         Answer submitted
       </div>
@@ -220,7 +260,7 @@ export function VoiceAnswerPanel({
         ref={canvasRef}
         width={280}
         height={30}
-        className="rounded-md bg-black/20 w-full"
+        className="rounded-md bg-neutral-200 w-full"
         role="img"
         aria-label="Microphone audio level"
       />
@@ -240,11 +280,20 @@ export function VoiceAnswerPanel({
       </div>
 
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] text-neutral-500">Say "That's all" or press Done when finished</span>
+        <label className="flex items-center gap-1.5 text-[10px] text-neutral-600 cursor-pointer">
+          <input type="checkbox" checked={voiceCommands} onChange={(e) => toggleVoiceCommands(e.target.checked)} />
+          {voiceCommands ? "Say \"That's all\" or press Done" : "Press Done when finished · enable voice command"}
+        </label>
         <Button variant="primary" size="sm" onClick={handleDone} disabled={voice.isFinalizing || voice.isPaused} className="active:scale-95">
           Done
         </Button>
       </div>
+
+      {voice.speechSupported && (
+        <span className="text-[10px] text-neutral-600">
+          Live captions use your browser's speech service, which may send audio to the browser vendor.
+        </span>
+      )}
 
       <span className="sr-only" role="status" aria-live="polite">
         {announcement}
