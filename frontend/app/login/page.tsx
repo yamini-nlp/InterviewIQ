@@ -3,6 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import Link from "next/link";
+import { safeRedirectPath } from "@/lib/safe-redirect";
 
 function LoginForm() {
   const router = useRouter();
@@ -29,9 +30,7 @@ function LoginForm() {
     setLoading(true);
     try {
       await login(email, password);
-      const redirect = searchParams.get("redirect");
-      const safeRedirect = redirect && redirect.startsWith("/") && !redirect.startsWith("//") ? redirect : "/dashboard";
-      router.push(safeRedirect);
+      router.push(safeRedirectPath(searchParams.get("redirect")));
     } catch (err: any) {
       setError(err.message || "Login failed");
     } finally {
