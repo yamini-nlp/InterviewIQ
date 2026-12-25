@@ -38,6 +38,9 @@ async def export_user_data(db, user_id: str) -> dict:
         docs = await cursor.to_list(length=None)
         export[collection_name] = [_serialize_doc(doc) for doc in docs]
 
+    probes = await db.mlim_fairness_probes.find({"requested_by": user_id}).to_list(length=None)
+    export["mlim_fairness_probes"] = [_serialize_doc(doc) for doc in probes]
+
     return export
 
 
@@ -46,6 +49,8 @@ async def delete_user_data(db, user_id: str) -> Dict[str, int]:
     for collection_name in USER_ID_COLLECTIONS:
         result = await db[collection_name].delete_many({"user_id": user_id})
         counts[collection_name] = result.deleted_count
+    probe_result = await db.mlim_fairness_probes.delete_many({"requested_by": user_id})
+    counts["mlim_fairness_probes"] = probe_result.deleted_count
     return counts
 
 
