@@ -11,7 +11,16 @@ export function setUser(user: { id: string; email: string; name: string }) {
 export function getUser(): { id: string; email: string; name: string } | null {
   if (typeof window === "undefined") return null;
   const raw = typeof localStorage !== "undefined" ? localStorage.getItem(USER_KEY) : null;
-  return raw ? JSON.parse(raw) : null;
+  if (!raw) return null;
+  try {
+    const user = JSON.parse(raw);
+    if (user && typeof user.id === "string" && typeof user.name === "string" && typeof user.email === "string") {
+      return user;
+    }
+  } catch {
+  }
+  localStorage.removeItem(USER_KEY);
+  return null;
 }
 
 let refreshPromise: Promise<string | null> | null = null;
@@ -29,8 +38,7 @@ export async function refreshAccessToken(): Promise<string | null> {
         clearTokens();
         return null;
       }
-      const data = await res.json().catch(() => ({}));
-      return data.access_token ?? "cookie";
+      return "cookie";
     } catch {
       clearTokens();
       return null;
@@ -52,9 +60,10 @@ export async function fetchCurrentUser(): Promise<{ id: string; email: string; n
     const refreshed = await refreshAccessToken();
     if (!refreshed) return null;
     const retry = await fetch("/api/auth/me", { credentials: "include" });
-    if (!retry.ok) return null;
+    if (retry.status === 401) return null;
+    if (!retry.ok) throw new Error(`Couldn't verify your session (${retry.status})`);
     const data = await retry.json().catch(() => ({}));
     return data.user ?? null;
   }
-  return null;
+  throw new Error(`Couldn't verify your session (${res.status})`);
 }
