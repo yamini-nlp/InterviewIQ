@@ -217,3 +217,14 @@ export async function logoutAllDevices() {
     method: "POST",
   });
 }
+
+export interface PrivacyPolicy {
+  data_collected: Record<string, string>;
+  retention_period: string;
+  purpose_limitation: string;
+  user_rights: string;
+}
+
+export async function getPrivacyPolicy() {
+  return apiFetch<PrivacyPolicy>("/api/privacy/policy-summary");
+}
