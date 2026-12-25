@@ -1,13 +1,13 @@
 from fastapi import APIRouter, HTTPException, Depends
 from app.services.groq_service import call_groq
-from app.prompts.simulator import build_simulator_prompt
+from app.prompts.simulator import build_clarification_prompt, build_simulator_prompt
 from app.models.session import Answer
 from app.database import get_db
 from app.core.llm_guard import llm_limit
 from app.core.session_access import require_owned_session, require_question
 from app.core import metrics
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime, timezone
 import logging
 
@@ -20,8 +20,19 @@ class SimulateRequest(BaseModel):
     session_id: str = Field(..., min_length=1, max_length=100)
     question_id: str = Field(..., min_length=1, max_length=100)
     answer_text: str = Field(..., max_length=8000)
-    interviewer_style: str = Field("professional", max_length=50)
-    mlim_modifier: Optional[str] = Field(None, max_length=500)
+    interviewer_style: Literal["professional", "friendly", "strict"] = "professional"
+    mlim_modifier: Optional[
+        Literal[
+            "proceed_standard",
+            "gentle_probe",
+            "escalate_difficulty",
+            "clarify_and_simplify",
+            "acknowledge_and_redirect",
+            "validate_and_reinforce",
+            "encourage_retry",
+            "redirect_to_question",
+        ]
+    ] = None
     clarification_prompt: Optional[str] = Field(None, max_length=500)
 
 
@@ -63,11 +74,9 @@ async def respond(request: SimulateRequest, current_user: dict = Depends(llm_lim
             raise HTTPException(status_code=503, detail="Your answer could not be saved. Please try again.")
 
         if request.clarification_prompt:
-            prompt = f"""You are a professional interviewer. The candidate answered "{request.answer_text}" to the question "{question_text}".
-
-Ask this specific clarification: "{request.clarification_prompt}"
-
-Rephrase it naturally as a real interviewer would ask it. Return ONLY the rephrased question, nothing else."""
+            prompt = build_clarification_prompt(
+                question_text, request.answer_text, request.clarification_prompt
+            )
         else:
             prompt = build_simulator_prompt(
                 question_text,
