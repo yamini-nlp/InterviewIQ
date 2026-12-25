@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, field_validator
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from datetime import datetime, timezone
 from enum import Enum
 import math
@@ -147,15 +147,10 @@ class MLIMAnalyzeRequest(BaseModel):
     question_text: str = Field(..., max_length=2000)
     answer_text: str = Field(..., max_length=8000)
     job_role: str = Field(..., max_length=200)
-    context_utterances: List[Annotated[str, Field(max_length=8000)]] = Field(
-        default_factory=list, max_length=20
-    )
-    interaction_history: List[InteractionEntry] = Field(default_factory=list, max_length=50)
-    prior_goal_state: Optional[GoalState] = None
     face_snapshot: Optional[Dict[str, Any]] = None
     voice_features: Optional[Dict[str, Any]] = None
 
-    @field_validator("face_snapshot", "voice_features", "prior_goal_state")
+    @field_validator("face_snapshot", "voice_features")
     @classmethod
     def nested_data_must_be_small(cls, value):
         if value is not None and len(str(value)) > 5000:
