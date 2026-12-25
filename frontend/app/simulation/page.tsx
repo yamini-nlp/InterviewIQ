@@ -29,6 +29,9 @@ interface Message {
 
 type InputMode = "voice" | "text";
 
+const MLIM_WAIT_MS = 15000;
+const NO_ANSWER = "(No answer provided)";
+
 const ANSWER_TIME_LIMIT_SECONDS = 120;
 
 export default function Simulation() {
@@ -57,7 +60,6 @@ export default function Simulation() {
   const videoStreamRef = useRef<MediaStream | null>(null);
   const submittingRef = useRef(false);
   const mlim = useMLIM();
-  const indexRef = useRef(0);
   const followUpRef = useRef<{ questionId: string; original: string } | null>(null);
   const askedRef = useRef<Set<string>>(new Set());
   const cheating = useCheatingDetection(started, audioStreamRef, videoStreamRef, session?.session_id);
@@ -95,39 +97,6 @@ export default function Simulation() {
     setAvatarSpeaking(true);
   }, [speakEnabled]);
 
-  useEffect(() => {
-    indexRef.current = currentIndex;
-  }, [currentIndex]);
-
-  const askFollowUp = useCallback(async (questionIndex: number, original: string, clarification: string) => {
-    if (!session) return;
-    const question: Question = session.questions[questionIndex];
-    if (indexRef.current !== questionIndex || askedRef.current.has(question.id)) return;
-    askedRef.current.add(question.id);
-    let followUp = clarification;
-    try {
-      const { response } = await simulateRespond({
-        session_id: session.session_id,
-        question_id: question.id,
-        question_text: question.text,
-        answer_text: original,
-        clarification_prompt: clarification.slice(0, 500),
-      });
-      followUp = response;
-    } catch {
-      followUp = clarification;
-    }
-    if (indexRef.current !== questionIndex) return;
-    followUpRef.current = { questionId: question.id, original };
-    setAnswered(false);
-    setTimerActive(false);
-    setTimerKey((k) => k + 1);
-    resetCountdown();
-    setVoiceLimit(ANSWER_TIME_LIMIT_SECONDS);
-    setMessages((m) => [...m, { role: "ai", text: followUp }]);
-    speakText(followUp);
-  }, [session, resetCountdown, speakText]);
-
   const handleFaceIssue = useCallback((issue: "no_face" | "multiple_faces") => {
     if (started) cheating.recordEvent(issue);
   }, [started, cheating]);
@@ -152,6 +121,11 @@ export default function Simulation() {
     setTimerActive(true);
   }, []);
 
+  useEffect(() => {
+    if (speakEnabled || !avatarSpeaking) return;
+    handleAvatarSpeakEnd();
+  }, [speakEnabled, avatarSpeaking, handleAvatarSpeakEnd]);
+
   const handleSubmit = useCallback(async (submittedAnswer?: string) => {
     const answerToSubmit = submittedAnswer ?? answer;
     if (!answerToSubmit.trim() || submittingRef.current || !session) return;
@@ -169,38 +143,57 @@ export default function Simulation() {
       : answerToSubmit;
 
     try {
+      let mlimResult = null;
+      if (answerToSubmit !== NO_ANSWER) {
+        const analysis = mlim.analyze({
+          sessionId: session.session_id,
+          questionId: current.id,
+          questionText: current.text,
+          answerText: answerToSubmit,
+          jobRole: session.job_role,
+          faceSnapshot: faceData,
+        });
+        analysis.then((result) => {
+          if (!result) {
+            toast({
+              title: "Analytics not captured",
+              description: "This answer's MLIM analysis couldn't be recorded, but your interview continues normally.",
+              variant: "warning",
+            });
+          }
+        });
+        mlimResult = await Promise.race([
+          analysis,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), MLIM_WAIT_MS)),
+        ]);
+      }
+
+      const clarification =
+        !pending && !askedRef.current.has(current.id) && mlimResult?.ifl.should_solicit_clarification
+          ? mlimResult.ifl.clarification_prompt
+          : null;
+
       const { response } = await simulateRespond({
         session_id: session.session_id,
         question_id: current.id,
         question_text: current.text,
         answer_text: savedAnswer,
         interviewer_style: "professional",
+        mlim_modifier: mlimResult?.ifl.intent_aware_response_modifier || undefined,
+        clarification_prompt: clarification?.slice(0, 500),
       });
 
       setMessages((m) => [...m, { role: "ai", text: response }]);
-      setAnswered(true);
+      if (clarification) {
+        askedRef.current.add(current.id);
+        followUpRef.current = { questionId: current.id, original: answerToSubmit };
+        setTimerKey((k) => k + 1);
+        resetCountdown();
+        setVoiceLimit(ANSWER_TIME_LIMIT_SECONDS);
+      } else {
+        setAnswered(true);
+      }
       speakText(response);
-
-      mlim.analyze({
-        sessionId: session.session_id,
-        questionId: current.id,
-        questionText: current.text,
-        answerText: answerToSubmit,
-        jobRole: session.job_role,
-        faceSnapshot: faceData,
-      }).then((mlimResult) => {
-        const prompt = mlimResult?.ifl.should_solicit_clarification ? mlimResult.ifl.clarification_prompt : null;
-        if (prompt && !pending) {
-          askFollowUp(currentIndex, answerToSubmit, prompt);
-        }
-        if (!mlimResult) {
-          toast({
-            title: "Analytics not captured",
-            description: "This answer's MLIM analysis couldn't be recorded, but your interview continues normally.",
-            variant: "warning",
-          });
-        }
-      });
     } catch (e) {
       const fallback = "Noted. Thank you for your response.";
       setMessages((m) => [...m, { role: "ai", text: fallback }]);
@@ -215,7 +208,7 @@ export default function Simulation() {
       setLoading(false);
       submittingRef.current = false;
     }
-  }, [answer, session, currentIndex, mlim, speakText, faceData, toast, askFollowUp]);
+  }, [answer, session, currentIndex, mlim, speakText, faceData, toast, resetCountdown]);
 
   const handleNext = useCallback(async () => {
     if (!session) return;
@@ -224,7 +217,6 @@ export default function Simulation() {
     const questions: Question[] = session.questions;
     const isLast = currentIndex === questions.length - 1;
     if (isLast) {
-      indexRef.current = -1;
       setGeneratingReport(true);
       try {
         await cheating.flushEvents(session.session_id);
@@ -239,7 +231,6 @@ export default function Simulation() {
       }
     } else {
       const next = questions[currentIndex + 1];
-      indexRef.current = currentIndex + 1;
       setCurrentIndex((i) => i + 1);
       setAnswer("");
       setAnswered(false);
@@ -266,7 +257,7 @@ export default function Simulation() {
     if (answer.trim()) {
       handleSubmit();
     } else {
-      setMessages((m) => [...m, { role: "user", text: "(No answer provided)" }]);
+      setMessages((m) => [...m, { role: "user", text: NO_ANSWER }]);
       const aiMsg = "Alright, let's move on to the next question.";
       setMessages((m) => [...m, { role: "ai", text: aiMsg }]);
       setAnswered(true);
@@ -275,7 +266,7 @@ export default function Simulation() {
   }, [answered, loading, answer, handleSubmit, speakText]);
 
   const handleVoiceFinalize = useCallback((finalAnswer: string, _reason: FinalizeReason) => {
-    const ans = finalAnswer.trim() || "(No answer provided)";
+    const ans = finalAnswer.trim() || NO_ANSWER;
     handleSubmit(ans);
   }, [handleSubmit]);
 
@@ -361,37 +352,33 @@ export default function Simulation() {
         </div>
       )}
 
-      <div className="flex-1 flex lg:h-[calc(100vh-64px)] lg:overflow-hidden">
+      <div className="flex lg:flex-none lg:h-[calc(100vh-64px)] lg:overflow-hidden">
         <div className="flex w-full flex-col lg:h-full lg:flex-row">
           <div className="flex-1 flex flex-col p-4 gap-3 min-w-0">
-            <div className="relative flex-1 min-h-[240px] rounded-2xl overflow-hidden lg:min-h-0">
-              <VideoPanel
-                isSpeaking={voiceListening}
-                mlimAnalysis={mlim.latestAnalysis}
-                mlimAnalyzing={mlim.isAnalyzing}
-                onFaceData={setFaceData}
-                onFaceIssue={handleFaceIssue}
-                suspended={cheating.suspended}
-                streamRef={videoStreamRef}
+            <div className="relative flex-1 min-h-[360px] rounded-2xl overflow-hidden lg:min-h-[240px]">
+              <InterviewerAvatar
+                text={avatarText}
+                speaking={avatarSpeaking && !cheating.suspended}
+                onSpeakEnd={handleAvatarSpeakEnd}
+                thinking={loading && !avatarSpeaking}
+                listening={voiceListening && !avatarSpeaking}
               />
 
-              <div className="absolute top-3 right-3 w-36 h-28 rounded-xl overflow-hidden border border-neutral-200 shadow-2xl bg-neutral-100 z-20">
-                <InterviewerAvatar
-                  text={avatarText}
-                  speaking={avatarSpeaking && !cheating.suspended}
-                  onSpeakEnd={handleAvatarSpeakEnd}
-                  thinking={loading && !avatarSpeaking}
-                  listening={voiceListening && !avatarSpeaking}
+              <div className="absolute bottom-2 right-2 w-32 h-24 sm:w-48 sm:h-36 rounded-xl overflow-hidden border border-white/30 shadow-2xl z-20">
+                <VideoPanel
+                  compact
+                  isSpeaking={voiceListening}
+                  onFaceData={setFaceData}
+                  onFaceIssue={handleFaceIssue}
+                  suspended={cheating.suspended}
+                  streamRef={videoStreamRef}
                 />
-                <div className="absolute bottom-1 left-1/2 -translate-x-1/2">
-                  <span className="text-[8px] text-white/80 bg-black/50 px-1.5 py-0.5 rounded font-mono border border-neutral-200">AI INTERVIEWER</span>
-                </div>
               </div>
 
               <div className="absolute top-3 left-3 z-10">
                 <button
                   onClick={() => setSpeakEnabled((v) => !v)}
-                  className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[9px] font-mono border backdrop-blur-sm transition-all active:scale-95 ${speakEnabled ? "bg-primary-500/20 border-primary-500/30 text-primary-300" : "bg-black/50 border-white/20 text-white/70"}`}
+                  className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[9px] font-mono border border-white/20 bg-black/60 text-white backdrop-blur-sm transition-all active:scale-95"
                 >
                   <Volume2 size={10} />
                   {speakEnabled ? "VOICE ON" : "VOICE OFF"}
@@ -399,7 +386,7 @@ export default function Simulation() {
               </div>
             </div>
 
-            <div className="glass rounded-2xl flex-shrink-0 transition-shadow duration-300 hover:shadow-lg lg:h-[220px] lg:overflow-hidden">
+            <div className="glass rounded-2xl flex-shrink-0 transition-shadow duration-300 hover:shadow-lg lg:max-h-[50vh] lg:overflow-y-auto">
               <div className="flex items-start gap-3 px-4 pt-3 pb-2 border-b border-neutral-200">
                 <span className="text-[10px] text-neutral-600 font-mono mt-0.5 flex-shrink-0">Q{currentIndex + 1}</span>
                 <p className="text-sm text-neutral-800 leading-snug line-clamp-2">{current?.text}</p>
