@@ -6,6 +6,7 @@ from typing import Optional, Tuple, Dict
 from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.models.mlim import ASLOutput
+from app.services.mlim.coerce import safe_bool, safe_float, safe_text
 from app.core import metrics
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,7 @@ VALID_SENTIMENTS = ("positive", "negative", "neutral")
 
 
 def _tokenize(text: str):
-    return _TOKEN_RE.findall(text.lower())
+    return _TOKEN_RE.findall(text.lower().replace("\u2019", "'"))
 
 
 def _is_negation(token: str) -> bool:
@@ -108,13 +109,6 @@ def lexicon_pass(text: str) -> Tuple[str, float, float]:
     return sentiment, round(confidence, 3), round(clipped, 3)
 
 
-def _safe_float(value, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
 def _build_llm_prompt(
     utterance: str,
     face_snapshot: Optional[dict],
@@ -126,13 +120,13 @@ def _build_llm_prompt(
     if face_snapshot:
         dominant = face_snapshot.get("dominantExpression", "neutral")
         expressions = face_snapshot.get("expressions")
-        probability = _safe_float(expressions.get(str(dominant), 0)) if isinstance(expressions, dict) else 0.0
+        probability = safe_float(expressions.get(str(dominant), 0)) if isinstance(expressions, dict) else 0.0
         face_str = f"\nFacial expression data (weak signal): dominant={delimit(dominant)} (probability={probability:.2f})"
 
     voice_str = ""
     if voice_features:
         pace = voice_features.get("pace", "unknown")
-        energy = _safe_float(voice_features.get("energy", 0))
+        energy = safe_float(voice_features.get("energy", 0))
         voice_str = f"\nVoice features: pace={delimit(pace)}, energy={energy:.2f}"
 
     return f"""You are an affective computing system. Analyze this utterance for sentiment and dimensional affect.
@@ -197,12 +191,14 @@ async def _compute_asl_impl(
         llm_sentiment = str(data.get("sentiment", "")).strip().lower()
         if llm_sentiment not in VALID_SENTIMENTS:
             llm_sentiment = lexicon_sentiment
-        sentiment_confidence = max(0.0, min(1.0, _safe_float(data.get("sentiment_confidence", 0.5), 0.5)))
-        valence = max(-1.0, min(1.0, _safe_float(data.get("valence", 0.0), 0.0)))
-        arousal = max(0.0, min(1.0, _safe_float(data.get("arousal", 0.5), 0.5)))
-        uncertainty_s = max(0.0, min(1.0, _safe_float(data.get("uncertainty_s", 0.5), 0.5)))
-        affective_masking_detected = bool(data.get("affective_masking_detected", False))
-        masking_reason = data.get("masking_reason")
+        sentiment_confidence = max(0.0, min(1.0, safe_float(data.get("sentiment_confidence", 0.5), 0.5)))
+        valence = max(-1.0, min(1.0, safe_float(data.get("valence", 0.0), 0.0)))
+        arousal = max(0.0, min(1.0, safe_float(data.get("arousal", 0.5), 0.5)))
+        uncertainty_s = max(0.0, min(1.0, safe_float(data.get("uncertainty_s", 0.5), 0.5)))
+        affective_masking_detected = safe_bool(data.get("affective_masking_detected", False))
+        masking_reason = (safe_text(data.get("masking_reason")) or None) if affective_masking_detected else None
+        if str(masking_reason).lower() in ("null", "none"):
+            masking_reason = None
 
         disagreement, uncertainty_s = _reconcile(
             lexicon_sentiment, llm_sentiment, lexicon_confidence, uncertainty_s
@@ -234,4 +230,5 @@ async def _compute_asl_impl(
             lexicon_sentiment=lexicon_sentiment,
             lexicon_confidence=lexicon_confidence,
             lexicon_llm_disagreement=False,
+            model_available=False,
         )
