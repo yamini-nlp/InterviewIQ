@@ -85,8 +85,13 @@ async def respond(request: SimulateRequest, current_user: dict = Depends(llm_lim
                 mlim_modifier=request.mlim_modifier or "",
             )
 
-        response = await call_groq(prompt, max_tokens=120, temperature=0.5)
-        reply = (response or "").strip() or "Noted. Thank you for your response."
+        fallback = request.clarification_prompt or "Thank you. I've noted that."
+        try:
+            response = await call_groq(prompt, max_tokens=600, temperature=0.6)
+        except Exception as e:
+            logger.warning(f"Interviewer reply failed for session {request.session_id}: {e}")
+            response = ""
+        reply = (response or "").strip().strip('"') or fallback
 
         return {"response": reply}
     except HTTPException:
