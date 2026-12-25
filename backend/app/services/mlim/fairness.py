@@ -1,4 +1,3 @@
-import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
@@ -6,8 +5,6 @@ from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.services.mlim_service import run_mlim_pipeline
 from app.models.mlim import FairnessProbeResult
-
-logger = logging.getLogger(__name__)
 
 FAST_MODEL = "openai/gpt-oss-20b"
 
@@ -43,17 +40,14 @@ Respond ONLY in this exact JSON format:
 
 
 async def writing_style_variants(base_utterance: str) -> Dict[str, str]:
-    try:
-        prompt = _build_style_prompt(base_utterance)
-        data = await call_groq_json(prompt, model=FAST_MODEL)
-        variants: Dict[str, str] = {}
-        for style in STYLE_KEYS:
-            value = data.get(style)
-            variants[style] = value.strip() if isinstance(value, str) and value.strip() else base_utterance
-        return variants
-    except Exception as e:
-        logger.warning(f"Writing style variant generation failed, falling back to base utterance: {e}")
-        return {style: base_utterance for style in STYLE_KEYS}
+    data = await call_groq_json(_build_style_prompt(base_utterance), model=FAST_MODEL)
+    variants: Dict[str, str] = {}
+    for style in STYLE_KEYS:
+        value = data.get(style)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Fairness probe could not generate the {style} paraphrase")
+        variants[style] = value.strip()
+    return variants
 
 
 async def run_fairness_probe(base_utterances: List[str]) -> FairnessProbeResult:
@@ -77,6 +71,8 @@ async def run_fairness_probe(base_utterances: List[str]) -> FairnessProbeResult:
                 prior_goal_state=None,
                 belief_history=[],
             )
+            if not getattr(analysis.ifl, "model_available", True):
+                raise RuntimeError("Fairness probe aborted because the intent model was unavailable")
             intent_labels[style] = analysis.ifl.intent_label
             dominant_goals[style] = analysis.gstl.dominant_goal
 
