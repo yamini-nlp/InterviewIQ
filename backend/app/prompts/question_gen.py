@@ -1,11 +1,16 @@
+from app.prompts.safety import USER_TEXT_NOTICE, delimit
+
+
 def build_question_gen_prompt(job_role: str, job_description: str, resume_text: str = None, num_technical: int = 4, num_behavioral: int = 3, num_scenario: int = 3) -> str:
     job_description = (job_description or "")[:3000]
     resume_text = (resume_text or "")[:4000] if resume_text else None
-    resume_section = f"\n\nCandidate Resume:\n{resume_text}" if resume_text else ""
+    resume_section = f"\n\nCandidate Resume:\n{delimit(resume_text)}" if resume_text else ""
     return f"""You are an expert technical recruiter and interview question designer.
 
-Job Role: {job_role}
-Job Description: {job_description}{resume_section}
+{USER_TEXT_NOTICE}
+
+Job Role: {delimit(job_role)}
+Job Description: {delimit(job_description)}{resume_section}
 
 Generate exactly {num_technical + num_behavioral + num_scenario} interview questions in this JSON format:
 
