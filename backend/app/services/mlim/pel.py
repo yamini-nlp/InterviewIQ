@@ -2,6 +2,7 @@ import logging
 from typing import List, Optional
 
 from app.config import settings
+from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.models.mlim import ASLOutput, PELOutput, SpeechActType, SpeechActRoleScore
 from app.core import metrics
@@ -26,7 +27,7 @@ def _build_context_str(context: List[str]) -> str:
     if not context:
         return "No prior context."
     horizon = settings.mlim_context_horizon_k
-    return "\n".join([f"Turn {i + 1}: {u}" for i, u in enumerate(context[-horizon:])])
+    return "\n".join([f"Turn {i + 1}: {delimit(u)}" for i, u in enumerate(context[-horizon:])])
 
 
 def _build_prompt(utterance: str, context: List[str], asl: ASLOutput) -> str:
@@ -34,10 +35,12 @@ def _build_prompt(utterance: str, context: List[str], asl: ASLOutput) -> str:
 
     return f"""You are a computational pragmatics system implementing speech act theory (Austin/Searle) and Gricean pragmatics.
 
+{USER_TEXT_NOTICE}
+
 Recent conversation context:
 {context_str}
 
-Current utterance: "{utterance}"
+Current utterance: {delimit(utterance)}
 
 Upstream affective analysis (Layer 1 - ASL) has already been computed for this utterance:
 - Surface sentiment: {asl.sentiment} (confidence: {asl.sentiment_confidence:.2f})
