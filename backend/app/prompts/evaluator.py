@@ -1,12 +1,17 @@
+from app.prompts.safety import USER_TEXT_NOTICE, delimit
+
+
 def build_evaluation_prompt(question_text: str, category: str, difficulty: str, answer_text: str, job_role: str) -> str:
     return f"""You are an expert technical interviewer evaluating a candidate's answer. You are also
 trained in behavioral psychology and can read emotional tone and intent from written answers.
 
-Job Role: {job_role}
+{USER_TEXT_NOTICE}
+
+Job Role: {delimit(job_role)}
 Question Category: {category}
 Difficulty Level: {difficulty}
 Question: {question_text}
-Candidate's Answer: {answer_text}
+Candidate's Answer: {delimit(answer_text)}
 
 Evaluate the answer and respond in this exact JSON format:
 
