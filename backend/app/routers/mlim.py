@@ -27,6 +27,7 @@ import asyncio
 import datetime
 import json
 import logging
+import math
 import uuid
 
 logger = logging.getLogger(__name__)
@@ -36,7 +37,6 @@ router = APIRouter(prefix="/api/mlim", tags=["mlim"])
 MIN_MI_SAMPLE_SIZE = 5
 MAX_FAIRNESS_PROBE_UTTERANCES = 20
 MAX_HISTORY_TURNS = 50
-MAX_CONTEXT_TURNS = 5
 
 
 class FairnessProbeRequest(BaseModel):
@@ -49,10 +49,16 @@ def _parse_mlim_analyses(raw_analyses: List[dict]) -> List[MLIMAnalysis]:
     parsed: List[MLIMAnalysis] = []
     for raw in raw_analyses:
         try:
-            parsed.append(MLIMAnalysis.model_validate(raw))
+            analysis = MLIMAnalysis.model_validate(raw)
         except Exception:
             continue
+        if analysis.ifl.model_available:
+            parsed.append(analysis)
     return parsed
+
+
+def _mi_sensitivity(sample_size: int) -> float:
+    return min(1.0, (2.0 * math.log(sample_size) + 2.0) / sample_size)
 
 
 def _sse_event(payload: dict) -> str:
@@ -102,7 +108,7 @@ async def _load_history(
         logger.warning(f"Failed to load MLIM history for session {session_id}: {e}")
         return [], [], None
     docs.reverse()
-    context = [str(doc.get("utterance", "")) for doc in docs[-MAX_CONTEXT_TURNS:]]
+    context = [str(doc.get("utterance", "")) for doc in docs[-max(1, settings.mlim_context_horizon_k):]]
     history = [entry for entry in (_history_entry(doc, scores) for doc in docs) if entry is not None]
     prior = _goal_state(docs[-1]) if docs else None
     return context, history, prior
@@ -181,6 +187,8 @@ def _evaluate_escalation_safe(
     result: MLIMAnalysis, current_user: dict
 ) -> Optional[EscalationRecord]:
     try:
+        if not result.ifl.model_available and not result.asl.affective_masking_detected:
+            return None
         escalation_record = evaluate_escalation(result)
         if escalation_record is not None:
             escalation_record.user_id = current_user["id"]
@@ -195,6 +203,7 @@ def _evaluate_escalation_safe(
 
 def _fallback_asl() -> ASLOutput:
     return ASLOutput(
+        model_available=False,
         sentiment="neutral",
         sentiment_confidence=0.0,
         valence=0.0,
@@ -210,6 +219,7 @@ def _fallback_asl() -> ASLOutput:
 
 def _fallback_pel() -> PELOutput:
     return PELOutput(
+        model_available=False,
         primary_speech_act="representative",
         speech_act_confidence=0.0,
         secondary_speech_acts=[],
@@ -232,6 +242,7 @@ def _fallback_pel() -> PELOutput:
 def _fallback_gstl(prior_goal_state: Optional[GoalState]) -> GSTLOutput:
     if prior_goal_state is not None:
         return GSTLOutput(
+            model_available=False,
             dominant_goal=prior_goal_state.dominant_goal,
             goal_belief_distribution=prior_goal_state.goal_belief_distribution,
             confidence_level=prior_goal_state.confidence_level,
@@ -246,6 +257,7 @@ def _fallback_gstl(prior_goal_state: Optional[GoalState]) -> GSTLOutput:
             goal_drift_kl_divergence=0.0,
         )
     return GSTLOutput(
+        model_available=False,
         dominant_goal=GOAL_KEYS[0],
         goal_belief_distribution={goal: 1.0 / len(GOAL_KEYS) for goal in GOAL_KEYS},
         confidence_level=0.0,
@@ -263,6 +275,7 @@ def _fallback_gstl(prior_goal_state: Optional[GoalState]) -> GSTLOutput:
 
 def _fallback_ifl() -> IFLOutput:
     return IFLOutput(
+        model_available=False,
         intent_label="genuine_answer",
         intent_confidence=0.0,
         intent_distribution={"genuine_answer": 1.0},
@@ -325,74 +338,6 @@ async def _run_ifl_safe(deadline: float, **kwargs) -> IFLOutput:
 def _require_real_answer(answer_text: str) -> None:
     if is_skipped_answer(answer_text):
         raise HTTPException(status_code=422, detail="There is no answer to analyze")
-
-
-@router.post("/analyze")
-async def analyze(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_limit("mlim", 20))):
-    _require_real_answer(request.answer_text)
-    try:
-        db = get_db()
-        request, session, belief_history = await _load_session_context(db, request, current_user)
-        context_utterances, interaction_history, prior_goal_state = await _load_history(
-            db, request.session_id, current_user["id"], _question_scores(session)
-        )
-        deadline = _new_deadline()
-
-        asl = await _run_asl_safe(deadline, request.answer_text, request.face_snapshot, request.voice_features)
-        pel = await _run_pel_safe(deadline, request.answer_text, context_utterances, asl, request.question_text)
-        gstl = await _run_gstl_safe(
-            deadline,
-            utterance=request.answer_text,
-            job_role=request.job_role,
-            question_text=request.question_text,
-            prior_goal_state=prior_goal_state,
-            interaction_history=interaction_history,
-            asl=asl,
-            pel=pel,
-            belief_history=belief_history,
-        )
-        ifl = await _run_ifl_safe(
-            deadline,
-            asl=asl,
-            pel=pel,
-            gstl=gstl,
-            utterance=request.answer_text,
-            question_text=request.question_text,
-            job_role=request.job_role,
-            longitudinal_history=interaction_history,
-        )
-
-        result = MLIMAnalysis(
-            session_id=request.session_id,
-            question_text=request.question_text,
-            utterance=request.answer_text,
-            asl=asl,
-            pel=pel,
-            gstl=gstl,
-            ifl=ifl,
-            face_snapshot=request.face_snapshot,
-            voice_features=request.voice_features,
-        )
-
-        escalation_record: Optional[EscalationRecord] = _evaluate_escalation_safe(result, current_user)
-
-        await _persist_mlim_analysis(
-            db, result, current_user, session, belief_history, escalation_record
-        )
-
-        response = result.model_dump()
-        response["escalation"] = escalation_record.model_dump() if escalation_record is not None else None
-        return response
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(
-            f"Unhandled error in POST /api/mlim/analyze for session {request.session_id}: {e}",
-            exc_info=True,
-        )
-        raise HTTPException(
-            status_code=500, detail="An unexpected error occurred. Please try again later."
-        )
 
 
 @router.post("/analyze/stream")
@@ -469,7 +414,7 @@ async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depen
         event_generator(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },
@@ -625,13 +570,10 @@ async def user_mi_comparison(current_user: dict = Depends(get_current_user)):
 
         result: MIComparisonResult = compute_mi_comparison(analyses)
 
-        distinct_sessions = {a.session_id for a in analyses}
-        if len(distinct_sessions) > 1:
-            result.mi_sentiment_only = add_laplace_noise(result.mi_sentiment_only)
-            result.mi_full_signal = add_laplace_noise(result.mi_full_signal)
-            result.mi_sentiment_only = max(0.0, result.mi_sentiment_only)
-            result.mi_full_signal = max(0.0, result.mi_full_signal)
-            result.mlim_strictly_more_informative = result.mi_full_signal > result.mi_sentiment_only
+        if len({a.session_id for a in analyses}) > 1:
+            sensitivity = _mi_sensitivity(len(analyses))
+            result.mi_sentiment_only = max(0.0, add_laplace_noise(result.mi_sentiment_only, sensitivity))
+            result.mi_full_signal = max(0.0, add_laplace_noise(result.mi_full_signal, sensitivity))
 
         return result.model_dump()
     except HTTPException:
