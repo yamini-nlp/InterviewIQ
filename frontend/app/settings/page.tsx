@@ -8,7 +8,6 @@ import { useAuthContext } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/useToast";
 import { getTheme, setTheme as persistTheme, type Theme } from "@/lib/theme";
 import { exportUserData, deleteAccount, logoutAllDevices } from "@/lib/api";
-import { clearTokens } from "@/lib/auth";
 import { Sun, Moon, Download, Trash2, LogOut, ShieldOff } from "lucide-react";
 
 const THEME_OPTIONS: { value: Theme; label: string; icon: typeof Sun }[] = [
@@ -18,7 +17,7 @@ const THEME_OPTIONS: { value: Theme; label: string; icon: typeof Sun }[] = [
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { user, logout } = useAuthContext();
+  const { user, logout, clearAuthState } = useAuthContext();
   const { toast } = useToast();
 
   const [theme, setThemeState] = useState<Theme | null>(null);
@@ -88,7 +87,7 @@ export default function SettingsPage() {
     setSigningOutAll(true);
     try {
       await logoutAllDevices();
-      clearTokens();
+      clearAuthState();
       toast({
         title: "Signed out everywhere",
         description: "All of your active sessions have been revoked.",
@@ -104,7 +103,7 @@ export default function SettingsPage() {
       setSigningOutAll(false);
       setSignOutAllDialogOpen(false);
     }
-  }, [router, toast]);
+  }, [clearAuthState, router, toast]);
 
   return (
     <div className="min-h-screen bg-neutral-50">
