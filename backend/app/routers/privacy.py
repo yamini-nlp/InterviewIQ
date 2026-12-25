@@ -95,5 +95,5 @@ async def policy_summary():
         },
         "retention_period": "Session records are retained for 90 days from creation. Sessions are then deleted automatically, and their reports, analyses, escalations and integrity events are removed by a purge that runs hourly, in line with the platform's data minimization policy.",
         "purpose_limitation": "Data collected through the Multi-Layer Intent Modeling (MLIM) system is used exclusively to provide interview coaching feedback and improve the accuracy of intent interpretation for your own sessions. It is not used for unrelated purposes.",
-        "user_rights": "You may export a copy of all data associated with your account at any time via GET /api/privacy/export, and may permanently delete your account and all associated data via DELETE /api/privacy/account.",
+        "user_rights": "You may export a copy of all data associated with your account, or permanently delete your account and all associated data, at any time from the Settings page.",
     }
