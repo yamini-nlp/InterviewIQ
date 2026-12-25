@@ -36,5 +36,8 @@ export function clearSession() {
   if (typeof window !== "undefined") {
     localStorage.removeItem(KEY);
     sessionStorage.removeItem("interviewiq_questions");
+    Object.keys(sessionStorage)
+      .filter((key) => key.startsWith("iq_draft:"))
+      .forEach((key) => sessionStorage.removeItem(key));
   }
 }
