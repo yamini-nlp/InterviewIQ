@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException, Request, Response, Depends
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from app.database import get_db
 from app.auth.service import (
@@ -41,7 +42,7 @@ MAX_PASSWORD_BYTES = 72
 def _cookie_settings() -> tuple[bool, str]:
     if settings.environment == "development":
         return False, "lax"
-    return True, "none"
+    return True, "lax"
 
 
 def set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
@@ -105,6 +106,24 @@ def get_client_ip(request: Request) -> str:
             if client_ip:
                 return client_ip
     return request.client.host if request.client else "unknown"
+
+
+def _rejected_refresh(detail: str) -> JSONResponse:
+    response = JSONResponse(status_code=401, content={"detail": detail})
+    clear_auth_cookies(response)
+    return response
+
+
+async def _rotated_within_grace(db, stored: dict) -> bool:
+    rotated_at = stored.get("rotated_at")
+    if not rotated_at:
+        return False
+    if not rotated_at.tzinfo:
+        rotated_at = rotated_at.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - rotated_at).total_seconds()
+    if age > settings.refresh_reuse_grace_seconds:
+        return False
+    return await db.refresh_tokens.find_one({"jti": stored.get("replaced_by")}) is not None
 
 
 class RegisterRequest(BaseModel):
@@ -222,33 +241,39 @@ async def refresh(request: Request, response: Response):
     if not refresh_token:
         raise HTTPException(status_code=401, detail="No refresh token provided")
     payload = decode_token(refresh_token)
-    if not payload or payload.get("type") != "refresh":
-        clear_auth_cookies(response)
-        raise HTTPException(status_code=401, detail="Invalid refresh token")
+    if not payload or payload.get("type") != "refresh" or not payload.get("sub") or not payload.get("jti"):
+        return _rejected_refresh("Invalid refresh token")
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
-    jti = payload.get("jti")
-    stored = await db.refresh_tokens.find_one({"jti": jti})
-    if not stored:
-        user_id = payload.get("sub")
-        if user_id:
+    user_id = payload["sub"]
+    jti = payload["jti"]
+    new_access = create_access_token(user_id)
+    new_refresh, new_jti = create_refresh_token(user_id)
+    now = datetime.now(timezone.utc)
+    await db.refresh_tokens.insert_one(
+        {
+            "jti": new_jti,
+            "user_id": user_id,
+            "expires_at": now + timedelta(days=settings.refresh_token_expire_days),
+        }
+    )
+    claimed = await db.refresh_tokens.find_one_and_update(
+        {"jti": jti, "rotated_at": None},
+        {"$set": {"rotated_at": now, "replaced_by": new_jti}},
+    )
+    if not claimed:
+        stored = await db.refresh_tokens.find_one({"jti": jti})
+        if not stored or not await _rotated_within_grace(db, stored):
             logger.warning(
                 "Refresh token reuse detected; revoking all sessions for user",
                 extra={"reused_token_user_id": user_id},
             )
             await db.refresh_tokens.delete_many({"user_id": user_id})
-        clear_auth_cookies(response)
-        raise HTTPException(status_code=401, detail="Refresh token revoked or not found")
-    await db.refresh_tokens.delete_one({"jti": jti})
-    new_access = create_access_token(payload["sub"])
-    new_refresh, new_jti = create_refresh_token(payload["sub"])
-    expire_at = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
-    await db.refresh_tokens.insert_one(
-        {"jti": new_jti, "user_id": payload["sub"], "expires_at": expire_at}
-    )
+            return _rejected_refresh("Refresh token revoked or not found")
     set_auth_cookies(response, new_access, new_refresh)
     return {"message": "Session refreshed"}
+
 
 @router.get("/me")
 async def me(current_user: dict = Depends(get_current_user)):
@@ -270,6 +295,7 @@ async def logout(request: Request, response: Response):
             db = get_db()
             if db is not None and jti:
                 await db.refresh_tokens.delete_one({"jti": jti})
+                await db.refresh_tokens.delete_many({"replaced_by": jti})
     clear_auth_cookies(response)
     return {"message": "Logged out"}
 
