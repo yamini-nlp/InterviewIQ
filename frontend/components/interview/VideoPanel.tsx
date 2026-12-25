@@ -87,7 +87,6 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
         ]);
         if (!cancelled) setModelsLoaded(true);
       } catch {
-        // Face detection is an enhancement; the interview still works without it.
       }
     };
     load();
@@ -104,10 +103,13 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
     faceIssueRef.current = { type: null, since: 0 };
+    let cancelled = false;
 
     const detect = async () => {
+      if (cancelled) return;
       if (video.readyState < 2) { animRef.current = requestAnimationFrame(detect); return; }
       const detections: any[] = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 })).withFaceExpressions();
+      if (cancelled) return;
       const detection = detections.length > 0
         ? detections.reduce((largest, d) => (d.detection.box.area > largest.detection.box.area ? d : largest))
         : null;
@@ -204,7 +206,10 @@ export function VideoPanel({ isSpeaking = false, mlimAnalysis = null, mlimAnalyz
       animRef.current = requestAnimationFrame(detect);
     };
     detect();
-    return () => { if (animRef.current) cancelAnimationFrame(animRef.current); };
+    return () => {
+      cancelled = true;
+      if (animRef.current) cancelAnimationFrame(animRef.current);
+    };
   }, [active, modelsLoaded, suspended, videoRef]);
 
   return (
