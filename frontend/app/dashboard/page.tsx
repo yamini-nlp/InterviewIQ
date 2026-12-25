@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { getSessions } from "@/lib/api";
 import { Session } from "@/types";
 import { SessionCard } from "@/components/dashboard/SessionCard";
+import { ScoreTrend } from "@/components/dashboard/ScoreTrend";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Loader2, Plus } from "lucide-react";
@@ -58,9 +59,12 @@ export default function Dashboard() {
             <Link href="/setup"><Button>Start Practicing</Button></Link>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {sessions.map((s) => <SessionCard key={s.id} session={s} />)}
-          </div>
+          <>
+            <ScoreTrend sessions={sessions} />
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {sessions.map((s) => <SessionCard key={s.id} session={s} />)}
+            </div>
+          </>
         )}
       </div>
     </div>
