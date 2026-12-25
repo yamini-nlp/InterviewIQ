@@ -56,6 +56,9 @@ export default function Simulation() {
   const videoStreamRef = useRef<MediaStream | null>(null);
   const submittingRef = useRef(false);
   const mlim = useMLIM();
+  const indexRef = useRef(0);
+  const followUpRef = useRef<{ questionId: string; original: string } | null>(null);
+  const askedRef = useRef<Set<string>>(new Set());
   const cheating = useCheatingDetection(started, audioStreamRef, videoStreamRef, session?.session_id);
   const countdownRunning = started && timerActive && !answered && !loading;
   const { secondsLeft, reset: resetCountdown } = useCountdown(
@@ -66,6 +69,45 @@ export default function Simulation() {
   useEffect(() => {
     setCurrentIndex(startIndex);
   }, [startIndex]);
+
+  const speakText = useCallback((text: string) => {
+    if (!speakEnabled) { setTimerActive(true); return; }
+    setAvatarText(text);
+    setAvatarSpeaking(true);
+  }, [speakEnabled]);
+
+  useEffect(() => {
+    indexRef.current = currentIndex;
+  }, [currentIndex]);
+
+  const askFollowUp = useCallback(async (questionIndex: number, original: string, clarification: string) => {
+    if (!session) return;
+    const question: Question = session.questions[questionIndex];
+    if (indexRef.current !== questionIndex || askedRef.current.has(question.id)) return;
+    askedRef.current.add(question.id);
+    let followUp = clarification;
+    try {
+      const { response } = await simulateRespond({
+        session_id: session.session_id,
+        question_id: question.id,
+        question_text: question.text,
+        answer_text: original,
+        clarification_prompt: clarification.slice(0, 500),
+      });
+      followUp = response;
+    } catch {
+      followUp = clarification;
+    }
+    if (indexRef.current !== questionIndex) return;
+    followUpRef.current = { questionId: question.id, original };
+    setAnswered(false);
+    setTimerActive(false);
+    setTimerKey((k) => k + 1);
+    resetCountdown();
+    setVoiceLimit(ANSWER_TIME_LIMIT_SECONDS);
+    setMessages((m) => [...m, { role: "ai", text: followUp }]);
+    speakText(followUp);
+  }, [session, resetCountdown, speakText]);
 
   const handleFaceIssue = useCallback((issue: "no_face" | "multiple_faces") => {
     if (started) cheating.recordEvent(issue);
@@ -91,12 +133,6 @@ export default function Simulation() {
     setTimerActive(true);
   }, []);
 
-  const speakText = useCallback((text: string) => {
-    if (!speakEnabled) { setTimerActive(true); return; }
-    setAvatarText(text);
-    setAvatarSpeaking(true);
-  }, [speakEnabled]);
-
   const handleSubmit = useCallback(async (submittedAnswer?: string) => {
     const answerToSubmit = submittedAnswer ?? answer;
     if (!answerToSubmit.trim() || submittingRef.current || !session) return;
@@ -107,13 +143,18 @@ export default function Simulation() {
     const current = questions[currentIndex];
     setMessages((m) => [...m, { role: "user", text: answerToSubmit }]);
     setAnswer("");
+    const pending = followUpRef.current?.questionId === current.id ? followUpRef.current : null;
+    followUpRef.current = null;
+    const savedAnswer = pending
+      ? `${pending.original}\n\nFollow-up answer: ${answerToSubmit}`.slice(0, 8000)
+      : answerToSubmit;
 
     try {
       const { response } = await simulateRespond({
         session_id: session.session_id,
         question_id: current.id,
         question_text: current.text,
-        answer_text: answerToSubmit,
+        answer_text: savedAnswer,
         interviewer_style: "professional",
       });
 
@@ -129,6 +170,10 @@ export default function Simulation() {
         jobRole: session.job_role,
         faceSnapshot: faceData,
       }).then((mlimResult) => {
+        const prompt = mlimResult?.ifl.should_solicit_clarification ? mlimResult.ifl.clarification_prompt : null;
+        if (prompt && !pending) {
+          askFollowUp(currentIndex, answerToSubmit, prompt);
+        }
         if (!mlimResult) {
           toast({
             title: "Analytics not captured",
@@ -151,14 +196,16 @@ export default function Simulation() {
       setLoading(false);
       submittingRef.current = false;
     }
-  }, [answer, session, currentIndex, mlim, speakText, faceData, toast]);
+  }, [answer, session, currentIndex, mlim, speakText, faceData, toast, askFollowUp]);
 
   const handleNext = useCallback(async () => {
     if (!session) return;
     setAvatarSpeaking(false);
+    followUpRef.current = null;
     const questions: Question[] = session.questions;
     const isLast = currentIndex === questions.length - 1;
     if (isLast) {
+      indexRef.current = -1;
       setGeneratingReport(true);
       try {
         await cheating.flushEvents(session.session_id);
@@ -173,6 +220,7 @@ export default function Simulation() {
       }
     } else {
       const next = questions[currentIndex + 1];
+      indexRef.current = currentIndex + 1;
       setCurrentIndex((i) => i + 1);
       setAnswer("");
       setAnswered(false);
@@ -279,7 +327,7 @@ export default function Simulation() {
         </div>
       )}
 
-      <main className="flex-1 pt-16 flex lg:h-[calc(100vh-64px)] lg:overflow-hidden">
+      <div className="flex-1 flex lg:h-[calc(100vh-64px)] lg:overflow-hidden">
         <div className="flex w-full flex-col lg:h-full lg:flex-row">
           <div className="flex-1 flex flex-col p-4 gap-3 min-w-0">
             <div className="relative flex-1 min-h-[240px] rounded-2xl overflow-hidden lg:min-h-0">
@@ -460,7 +508,7 @@ export default function Simulation() {
             />
           </div>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
