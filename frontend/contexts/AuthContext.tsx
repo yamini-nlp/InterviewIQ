@@ -15,6 +15,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, name: string) => Promise<void>;
   logout: () => Promise<void>;
+  clearAuthState: () => void;
   isLoading: boolean;
 }
 
@@ -66,18 +67,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     (async () => {
-      const fresh = await fetchCurrentUser();
-      if (cancelled) return;
-      if (fresh) {
-        setUser(fresh);
-        setUserState(fresh);
-        setToken("cookie");
-      } else {
-        clearTokens();
-        setUserState(null);
-        setToken(null);
+      try {
+        const fresh = await fetchCurrentUser();
+        if (cancelled) return;
+        if (fresh) {
+          setUser(fresh);
+          setUserState(fresh);
+          setToken("cookie");
+        } else {
+          clearTokens();
+          setUserState(null);
+          setToken(null);
+        }
+      } catch {
+      } finally {
+        if (!cancelled) setIsLoading(false);
       }
-      setIsLoading(false);
     })();
 
     return () => {
@@ -89,14 +94,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data = await postAuth("/api/auth/login", { email, password });
     setUser(data.user);
     setUserState(data.user);
-    setToken(data.access_token ?? "cookie");
+    setToken("cookie");
   }, []);
 
   const register = useCallback(async (email: string, password: string, name: string) => {
     const data = await postAuth("/api/auth/register", { email, password, name });
     setUser(data.user);
     setUserState(data.user);
-    setToken(data.access_token ?? "cookie");
+    setToken("cookie");
+  }, []);
+
+  const clearAuthState = useCallback(() => {
+    clearTokens();
+    clearSession();
+    setUserState(null);
+    setToken(null);
   }, []);
 
   const logout = useCallback(async () => {
@@ -108,14 +120,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
     } catch {
     }
-    clearTokens();
-    clearSession();
-    setUserState(null);
-    setToken(null);
-  }, []);
+    clearAuthState();
+  }, [clearAuthState]);
 
   return (
-    <AuthContext.Provider value={{ user, token, login, register, logout, isLoading }}>
+    <AuthContext.Provider value={{ user, token, login, register, logout, clearAuthState, isLoading }}>
       {children}
     </AuthContext.Provider>
   );
