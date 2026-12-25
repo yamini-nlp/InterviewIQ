@@ -3,6 +3,7 @@ import logging
 from typing import Dict, List, Optional, Tuple, Any
 
 from app.config import settings
+from app.prompts.safety import USER_TEXT_NOTICE, delimit
 from app.services.groq_service import call_groq_json
 from app.models.mlim import ASLOutput, PELOutput, GSTLOutput, GoalState, InteractionEntry
 from app.core import metrics
@@ -131,9 +132,11 @@ async def _get_observation_likelihoods(
 ) -> Dict[str, float]:
     prompt = f"""You are the observation model of an HMM goal-state tracker (P(x_t | G_t=g, C_t)) in an AI interview coaching system.
 
-Job Role: {job_role}
+{USER_TEXT_NOTICE}
+
+Job Role: {delimit(job_role)}
 Current Question: "{question_text}"
-Current Utterance: "{utterance}"
+Current Utterance: {delimit(utterance)}
 
 Affective signals: valence={asl.valence:.2f}, arousal={asl.arousal:.2f}, sentiment={asl.sentiment}
 Pragmatic signals: speech_act={pel.primary_speech_act}, frustration={pel.is_expressing_frustration}, confusion={pel.is_signaling_confusion}, is_committing_to_retry={pel.is_committing_to_retry}
@@ -171,7 +174,7 @@ async def _get_derived_signals(
     history_str = ""
     horizon = settings.mlim_context_horizon_k
     for entry in interaction_history[-horizon:]:
-        history_str += f"Q: {entry.question}\nA: {entry.answer}\nScore: {entry.score}/10\n\n"
+        history_str += f"Q: {entry.question}\nA: {delimit(entry.answer)}\nScore: {entry.score}/10\n\n"
 
     prior_str = ""
     if prior_goal_state:
@@ -185,9 +188,11 @@ async def _get_derived_signals(
 
     prompt = f"""You are reasoning over an already-computed, verified HMM belief-state distribution in an AI interview coaching system. Do not re-derive the distribution; use it as ground truth.
 
-Job Role: {job_role}
+{USER_TEXT_NOTICE}
+
+Job Role: {delimit(job_role)}
 Current Question: "{question_text}"
-Current Utterance: "{utterance}"
+Current Utterance: {delimit(utterance)}
 
 Verified goal belief distribution: {belief_str}
 Verified dominant goal: {dominant_goal}
