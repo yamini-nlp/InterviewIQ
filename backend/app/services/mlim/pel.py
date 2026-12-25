@@ -12,6 +12,8 @@ logger = logging.getLogger(__name__)
 FAST_MODEL = "openai/gpt-oss-20b"
 
 MAXIM_KEYS = ("quantity", "quality", "relation", "manner")
+INVERSION_MIN_VALENCE = 0.1
+LITERAL_POLARITY = {"positive": 1.0, "negative": -1.0}
 
 _VALID_ACTS = {act.value for act in SpeechActType}
 
@@ -30,14 +32,16 @@ def _build_context_str(context: List[str]) -> str:
     return "\n".join([f"Turn {i + 1}: {delimit(u)}" for i, u in enumerate(context[-horizon:])])
 
 
-def _build_prompt(utterance: str, context: List[str], asl: ASLOutput) -> str:
+def _build_prompt(utterance: str, context: List[str], asl: ASLOutput, question_text: str = "") -> str:
     context_str = _build_context_str(context)
 
     return f"""You are a computational pragmatics system implementing speech act theory (Austin/Searle) and Gricean pragmatics.
 
 {USER_TEXT_NOTICE}
 
-Recent conversation context:
+Interview question being answered: {delimit(question_text) if question_text else "Not provided."}
+
+Candidate's earlier answers in this interview:
 {context_str}
 
 Current utterance: {delimit(utterance)}
@@ -111,23 +115,23 @@ def _normalize_maxim_violations(raw: Optional[dict]) -> dict:
 
 
 def detect_pragmatic_inversion(asl: ASLOutput, pel_raw: dict) -> bool:
-    lexical_valence = asl.valence
+    literal_valence = LITERAL_POLARITY.get(asl.lexicon_sentiment, asl.valence)
     pragmatic_valence = _safe_float(pel_raw.get("pragmatic_valence", 0.0))
 
-    if lexical_valence == 0.0 or pragmatic_valence == 0.0:
+    if abs(literal_valence) < INVERSION_MIN_VALENCE or abs(pragmatic_valence) < INVERSION_MIN_VALENCE:
         return False
 
-    return (lexical_valence > 0.0) != (pragmatic_valence > 0.0)
+    return (literal_valence > 0.0) != (pragmatic_valence > 0.0)
 
 
-async def compute_pel(utterance: str, context: List[str], asl: ASLOutput) -> PELOutput:
+async def compute_pel(utterance: str, context: List[str], asl: ASLOutput, question_text: str = "") -> PELOutput:
     with metrics.time_mlim_stage("pel"):
-        return await _compute_pel_impl(utterance, context, asl)
+        return await _compute_pel_impl(utterance, context, asl, question_text)
 
 
-async def _compute_pel_impl(utterance: str, context: List[str], asl: ASLOutput) -> PELOutput:
+async def _compute_pel_impl(utterance: str, context: List[str], asl: ASLOutput, question_text: str = "") -> PELOutput:
     try:
-        prompt = _build_prompt(utterance, context, asl)
+        prompt = _build_prompt(utterance, context, asl, question_text)
         data = await call_groq_json(prompt, model=FAST_MODEL)
 
         concurrent_speech_acts = _parse_concurrent_speech_acts(
