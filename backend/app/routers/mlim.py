@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
@@ -17,12 +17,15 @@ from app.auth.dependencies import get_current_user, require_admin
 from app.core.llm_guard import llm_limit
 from app.core.session_access import require_owned_session, require_question
 from app.database import get_db
+from app.config import settings
 from app.core import metrics
 from typing import Annotated, Dict, List, Optional, Tuple
 from collections import defaultdict
+import asyncio
 import datetime
 import json
 import logging
+import uuid
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +33,8 @@ router = APIRouter(prefix="/api/mlim", tags=["mlim"])
 
 MIN_MI_SAMPLE_SIZE = 5
 MAX_FAIRNESS_PROBE_UTTERANCES = 20
+MAX_HISTORY_TURNS = 50
+MAX_CONTEXT_TURNS = 5
 
 
 class FairnessProbeRequest(BaseModel):
@@ -50,6 +55,45 @@ def _parse_mlim_analyses(raw_analyses: List[dict]) -> List[MLIMAnalysis]:
 
 def _sse_event(payload: dict) -> str:
     return f"data: {json.dumps(jsonable_encoder(payload))}\n\n"
+
+
+def _history_entry(doc: dict) -> Optional[InteractionEntry]:
+    try:
+        readiness = float(doc.get("gstl", {}).get("readiness_estimate", 0.5))
+        return InteractionEntry(
+            question=str(doc.get("question_text", ""))[:2000],
+            answer=str(doc.get("utterance", ""))[:8000],
+            score=round(readiness * 10),
+            intent_label=doc.get("ifl", {}).get("intent_label"),
+        )
+    except Exception:
+        return None
+
+
+def _goal_state(doc: dict) -> Optional[GoalState]:
+    try:
+        return GoalState.model_validate(doc.get("gstl", {}))
+    except Exception:
+        return None
+
+
+async def _load_history(
+    db, session_id: str, user_id: str
+) -> Tuple[List[str], List[InteractionEntry], Optional[GoalState]]:
+    try:
+        cursor = db.mlim_analyses.find(
+            {"session_id": session_id, "user_id": user_id}, {"_id": 0}
+        ).sort("timestamp", -1)
+        docs = await cursor.to_list(length=MAX_HISTORY_TURNS)
+    except Exception as e:
+        metrics.record_mongo_error(operation="mlim_history_load")
+        logger.warning(f"Failed to load MLIM history for session {session_id}: {e}")
+        return [], [], None
+    docs.reverse()
+    context = [str(doc.get("utterance", "")) for doc in docs[-MAX_CONTEXT_TURNS:]]
+    history = [entry for entry in map(_history_entry, docs) if entry is not None]
+    prior = _goal_state(docs[-1]) if docs else None
+    return context, history, prior
 
 
 async def _load_session_context(
@@ -218,35 +262,44 @@ def _fallback_ifl() -> IFLOutput:
     )
 
 
-async def _run_asl_safe(answer_text: str, face_snapshot, voice_features) -> ASLOutput:
+def _new_deadline() -> float:
+    return asyncio.get_running_loop().time() + settings.mlim_pipeline_deadline_seconds
+
+
+async def _within_deadline(coroutine, deadline: float):
+    remaining = max(0.0, deadline - asyncio.get_running_loop().time())
+    return await asyncio.wait_for(coroutine, timeout=remaining)
+
+
+async def _run_asl_safe(deadline: float, answer_text: str, face_snapshot, voice_features) -> ASLOutput:
     try:
-        return await run_asl(answer_text, face_snapshot, voice_features)
+        return await _within_deadline(run_asl(answer_text, face_snapshot, voice_features), deadline)
     except Exception as e:
-        logger.warning(f"MLIM ASL layer failed, using fallback: {e}")
+        logger.warning(f"MLIM ASL layer failed, using fallback: {e!r}")
         return _fallback_asl()
 
 
-async def _run_pel_safe(answer_text: str, context_utterances, asl: ASLOutput) -> PELOutput:
+async def _run_pel_safe(deadline: float, answer_text: str, context_utterances, asl: ASLOutput) -> PELOutput:
     try:
-        return await run_pel(answer_text, context_utterances, asl)
+        return await _within_deadline(run_pel(answer_text, context_utterances, asl), deadline)
     except Exception as e:
-        logger.warning(f"MLIM PEL layer failed, using fallback: {e}")
+        logger.warning(f"MLIM PEL layer failed, using fallback: {e!r}")
         return _fallback_pel()
 
 
-async def _run_gstl_safe(**kwargs) -> GSTLOutput:
+async def _run_gstl_safe(deadline: float, **kwargs) -> GSTLOutput:
     try:
-        return await run_gstl(**kwargs)
+        return await _within_deadline(run_gstl(**kwargs), deadline)
     except Exception as e:
-        logger.warning(f"MLIM GSTL layer failed, using fallback: {e}")
+        logger.warning(f"MLIM GSTL layer failed, using fallback: {e!r}")
         return _fallback_gstl(kwargs.get("prior_goal_state"))
 
 
-async def _run_ifl_safe(**kwargs) -> IFLOutput:
+async def _run_ifl_safe(deadline: float, **kwargs) -> IFLOutput:
     try:
-        return await run_ifl(**kwargs)
+        return await _within_deadline(run_ifl(**kwargs), deadline)
     except Exception as e:
-        logger.warning(f"MLIM IFL layer failed, using fallback: {e}")
+        logger.warning(f"MLIM IFL layer failed, using fallback: {e!r}")
         return _fallback_ifl()
 
 
@@ -255,27 +308,33 @@ async def analyze(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_
     try:
         db = get_db()
         request, session, belief_history = await _load_session_context(db, request, current_user)
+        context_utterances, interaction_history, prior_goal_state = await _load_history(
+            db, request.session_id, current_user["id"]
+        )
+        deadline = _new_deadline()
 
-        asl = await _run_asl_safe(request.answer_text, request.face_snapshot, request.voice_features)
-        pel = await _run_pel_safe(request.answer_text, request.context_utterances, asl)
+        asl = await _run_asl_safe(deadline, request.answer_text, request.face_snapshot, request.voice_features)
+        pel = await _run_pel_safe(deadline, request.answer_text, context_utterances, asl)
         gstl = await _run_gstl_safe(
+            deadline,
             utterance=request.answer_text,
             job_role=request.job_role,
             question_text=request.question_text,
-            prior_goal_state=request.prior_goal_state,
-            interaction_history=request.interaction_history,
+            prior_goal_state=prior_goal_state,
+            interaction_history=interaction_history,
             asl=asl,
             pel=pel,
             belief_history=belief_history,
         )
         ifl = await _run_ifl_safe(
+            deadline,
             asl=asl,
             pel=pel,
             gstl=gstl,
             utterance=request.answer_text,
             question_text=request.question_text,
             job_role=request.job_role,
-            longitudinal_history=request.interaction_history,
+            longitudinal_history=interaction_history,
         )
 
         result = MLIMAnalysis(
@@ -315,21 +374,26 @@ async def analyze(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_
 async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depends(llm_limit("mlim", 20))):
     db = get_db()
     request, session, belief_history = await _load_session_context(db, request, current_user)
+    context_utterances, interaction_history, prior_goal_state = await _load_history(
+        db, request.session_id, current_user["id"]
+    )
 
     async def event_generator():
         try:
-            asl = await _run_asl_safe(request.answer_text, request.face_snapshot, request.voice_features)
+            deadline = _new_deadline()
+            asl = await _run_asl_safe(deadline, request.answer_text, request.face_snapshot, request.voice_features)
             yield _sse_event({"type": "layer", "layer": "asl", "data": asl.model_dump()})
 
-            pel = await _run_pel_safe(request.answer_text, request.context_utterances, asl)
+            pel = await _run_pel_safe(deadline, request.answer_text, context_utterances, asl)
             yield _sse_event({"type": "layer", "layer": "pel", "data": pel.model_dump()})
 
             gstl = await _run_gstl_safe(
+                deadline,
                 utterance=request.answer_text,
                 job_role=request.job_role,
                 question_text=request.question_text,
-                prior_goal_state=request.prior_goal_state,
-                interaction_history=request.interaction_history,
+                prior_goal_state=prior_goal_state,
+                interaction_history=interaction_history,
                 asl=asl,
                 pel=pel,
                 belief_history=belief_history,
@@ -337,13 +401,14 @@ async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depen
             yield _sse_event({"type": "layer", "layer": "gstl", "data": gstl.model_dump()})
 
             ifl = await _run_ifl_safe(
+                deadline,
                 asl=asl,
                 pel=pel,
                 gstl=gstl,
                 utterance=request.answer_text,
                 question_text=request.question_text,
                 job_role=request.job_role,
-                longitudinal_history=request.interaction_history,
+                longitudinal_history=interaction_history,
             )
             yield _sse_event({"type": "layer", "layer": "ifl", "data": ifl.model_dump()})
 
@@ -606,42 +671,62 @@ async def explain_analysis(analysis_id: str, current_user: dict = Depends(get_cu
         )
 
 
-@router.post("/fairness/probe")
+async def _run_fairness_job(probe_id: str, utterances: List[str]) -> None:
+    db = get_db()
+    if db is None:
+        logger.error(f"Fairness probe {probe_id} skipped: database unavailable")
+        return
+    try:
+        result: FairnessProbeResult = await run_fairness_probe(utterances)
+        update = result.model_dump()
+        update["run_at"] = update["run_at"].isoformat()
+        update["status"] = "completed"
+    except Exception as e:
+        logger.error(f"Fairness probe {probe_id} failed: {e}", exc_info=True)
+        update = {"status": "failed"}
+    try:
+        await db.mlim_fairness_probes.update_one({"id": probe_id}, {"$set": update})
+    except Exception as e:
+        metrics.record_mongo_error(operation="mlim_fairness_probes_update")
+        logger.error(f"Failed to store fairness probe {probe_id}: {e}", exc_info=True)
+
+
+@router.post("/fairness/probe", status_code=202)
 async def fairness_probe(
     request: FairnessProbeRequest,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(require_admin),
     _quota: dict = Depends(llm_limit("fairness", 2)),
 ):
-    try:
-        if len(request.utterances) == 0:
-            raise HTTPException(status_code=400, detail="At least one utterance is required")
-        if len(request.utterances) > MAX_FAIRNESS_PROBE_UTTERANCES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Maximum of {MAX_FAIRNESS_PROBE_UTTERANCES} utterances per fairness probe call",
-            )
+    if len(request.utterances) == 0:
+        raise HTTPException(status_code=400, detail="At least one utterance is required")
+    db = get_db()
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    probe_id = str(uuid.uuid4())
+    await db.mlim_fairness_probes.insert_one(
+        {
+            "id": probe_id,
+            "status": "running",
+            "requested_by": current_user["id"],
+            "run_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+    )
+    background_tasks.add_task(_run_fairness_job, probe_id, request.utterances)
+    return {"probe_id": probe_id, "status": "running"}
 
-        result: FairnessProbeResult = await run_fairness_probe(request.utterances)
 
-        db = get_db()
-        if db is not None:
-            doc = result.model_dump()
-            if doc.get("run_at") and hasattr(doc["run_at"], "isoformat"):
-                doc["run_at"] = doc["run_at"].isoformat()
-            doc["requested_by"] = current_user["id"]
-            await db.mlim_fairness_probes.insert_one(doc)
-
-        return result.model_dump()
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(
-            f"Unhandled error in POST /api/mlim/fairness/probe: {e}",
-            exc_info=True,
-        )
-        raise HTTPException(
-            status_code=500, detail="An unexpected error occurred. Please try again later."
-        )
+@router.get("/fairness/probe/{probe_id}")
+async def get_fairness_probe(probe_id: str, current_user: dict = Depends(require_admin)):
+    db = get_db()
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    probe = await db.mlim_fairness_probes.find_one(
+        {"id": probe_id, "requested_by": current_user["id"]}, {"_id": 0}
+    )
+    if not probe:
+        raise HTTPException(status_code=404, detail="Fairness probe not found")
+    return probe
 
 
 @router.get("/escalations")
