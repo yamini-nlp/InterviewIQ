@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
+import { requestMedia } from "@/lib/media-permission";
 
 export function useCamera() {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -21,7 +22,7 @@ export function useCamera() {
     if (isStartingRef.current || streamRef.current) return;
     isStartingRef.current = true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      const stream = await requestMedia({ video: true, audio: false });
 
       if (!isMountedRef.current) {
         stream.getTracks().forEach((t) => t.stop());
@@ -34,7 +35,6 @@ export function useCamera() {
         try {
           await videoRef.current.play();
         } catch {
-          // Autoplay can be interrupted (e.g. rapid mount/unmount); ignore.
         }
       }
 
