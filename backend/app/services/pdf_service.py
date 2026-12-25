@@ -608,6 +608,29 @@ def build_data_export_pdf(export: dict) -> bytes:
         story.append(Paragraph("No integrity events logged.", styles["muted"]))
     story.append(Spacer(1, 14))
 
+    fairness_probes = export.get("mlim_fairness_probes") or []
+    if fairness_probes:
+        story.extend(section_title("Fairness Probes You Requested", styles))
+        rows = [
+            [
+                str(probe.get("run_at", "-"))[:19],
+                str(probe.get("status", "completed")),
+                str(probe.get("sample_size", "-")),
+                str(probe.get("label_stability_rate", "-")),
+            ]
+            for probe in fairness_probes
+        ]
+        story.append(_list_table(
+            ["Run At", "Status", "Sample Size", "Label Stability"],
+            rows,
+            [CONTENT_W * 0.34, CONTENT_W * 0.22, CONTENT_W * 0.2, CONTENT_W * 0.24],
+            styles,
+        ))
+        for probe in fairness_probes:
+            for flagged in probe.get("flagged_utterances") or []:
+                story.append(Paragraph(esc(flagged.get("base_utterance", "")), styles["body"]))
+        story.append(Spacer(1, 14))
+
     story.extend(section_title("About This Export", styles))
     story.append(panel(Paragraph(
         esc(
