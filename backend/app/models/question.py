@@ -15,12 +15,3 @@ class GenerateQuestionsRequest(BaseModel):
         if self.num_technical + self.num_behavioral + self.num_scenario < 1:
             raise ValueError("At least one question must be requested")
         return self
-
-class EvaluateAnswerRequest(BaseModel):
-    session_id: str
-    question_id: str
-    question_text: str = Field(..., max_length=2000)
-    question_category: str
-    question_difficulty: str
-    answer_text: str = Field(..., max_length=5000)
-    job_role: str = Field(..., max_length=200)
