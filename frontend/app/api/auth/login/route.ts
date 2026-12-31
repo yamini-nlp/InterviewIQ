@@ -40,5 +40,7 @@ export async function POST(request: NextRequest) {
   for (const cookie of setCookies) {
     response.headers.append("set-cookie", cookie);
   }
+  const retryAfter = backendRes.headers.get("retry-after");
+  if (retryAfter) response.headers.set("retry-after", retryAfter);
   return response;
 }
