@@ -3,6 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import Link from "next/link";
+import { validateEmail } from "@/lib/auth-errors";
 import { safeRedirectPath } from "@/lib/safe-redirect";
 
 function LoginForm() {
@@ -26,10 +27,12 @@ function LoginForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
+    const problem = validateEmail(email) || (password ? "" : "Please enter your password.");
+    setError(problem);
+    if (problem) return;
     setLoading(true);
     try {
-      await login(email, password);
+      await login(email.trim(), password);
       router.push(safeRedirectPath(searchParams.get("redirect")));
     } catch (err: any) {
       setError(err.message || "Login failed");
@@ -47,13 +50,16 @@ function LoginForm() {
         </div>
 
         <div className="glass rounded-2xl p-8">
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form noValidate onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label className="block text-sm text-neutral-500 mb-1.5 font-mono">EMAIL</label>
               <input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setError("");
+                }}
                 required
                 className="w-full rounded-xl px-4 py-3 border border-neutral-200 focus:outline-none focus:border-accent/50 transition-colors"
                 placeholder="you@example.com"
@@ -65,7 +71,10 @@ function LoginForm() {
               <input
                 type="password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setError("");
+                }}
                 required
                 className="w-full rounded-xl px-4 py-3 border border-neutral-200 focus:outline-none focus:border-accent/50 transition-colors"
                 placeholder="••••••••"
@@ -73,7 +82,7 @@ function LoginForm() {
             </div>
 
             {error && (
-              <div className="bg-error-500/10 border border-error-500/20 rounded-xl px-4 py-3">
+              <div role="alert" className="bg-error-500/10 border border-error-500/20 rounded-xl px-4 py-3">
                 <p className="text-error-500 text-sm">{error}</p>
               </div>
             )}
