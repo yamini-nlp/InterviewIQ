@@ -1,6 +1,7 @@
 "use client";
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { getUser, setUser, clearTokens, fetchCurrentUser } from "@/lib/auth";
+import { AuthError, authErrorMessage } from "@/lib/auth-errors";
 import { clearSession } from "@/lib/storage";
 
 interface User {
@@ -41,13 +42,12 @@ async function postAuth(path: string, payload: Record<string, unknown>) {
       body: JSON.stringify(payload),
     });
   } catch {
-    throw new Error("Couldn't reach the server. Check your connection and try again.");
+    throw new AuthError("Couldn't reach the server. Check your connection and try again.", 0);
   }
 
   if (!res.ok) {
     const body = await parseJsonSafely(res);
-    const fallback = res.status === 0 ? "Network error" : `Request failed (${res.status})`;
-    throw new Error(body.detail || fallback);
+    throw new AuthError(authErrorMessage(res.status, body, res.headers.get("retry-after")), res.status);
   }
 
   return parseJsonSafely(res);
