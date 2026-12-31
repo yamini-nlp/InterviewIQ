@@ -5,6 +5,7 @@ import logging
 
 from app.services.evaluation_service import evaluate_answer, is_skipped_answer, skipped_feedback
 from app.models.session import Answer
+from app.services.text_utils import was_pasted
 from app.database import get_db
 from app.core.llm_guard import llm_limit
 from app.core.session_access import require_owned_session, require_question
@@ -67,6 +68,7 @@ async def evaluate(request: EvaluateRequest, current_user: dict = Depends(llm_li
                 difficulty=question["difficulty"],
                 answer_text=request.answer_text,
                 job_role=session.get("job_role", ""),
+                pasted=was_pasted(await require_owned_session(db, request.session_id, current_user["id"]), request.question_id),
             )
         except Exception as e:
             logger.error(
