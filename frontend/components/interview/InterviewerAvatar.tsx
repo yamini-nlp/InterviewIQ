@@ -131,20 +131,27 @@ export function InterviewerAvatar({ text, speaking, onSpeakEnd, thinking = false
     <div className="relative w-full h-full overflow-hidden bg-[#14131f]">
       <style>{`@keyframes iq-wave { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
 @media (prefers-reduced-motion: reduce) { .iq-bar { animation: none !important; } }`}</style>
-      <div className="absolute inset-0 flex items-center justify-center gap-1.5 sm:gap-2" aria-hidden="true">
-        {BARS.map((height, i) => (
-          <span
-            key={i}
-            className="iq-bar w-1.5 sm:w-2.5 rounded-full transition-colors duration-500"
-            style={{
-              height,
-              backgroundColor: color,
-              transform: status ? undefined : "scaleY(0.2)",
-              animation: status ? `iq-wave ${isSpeaking ? 0.9 : 2}s ease-in-out ${(i % 6) * 0.12}s infinite` : "none",
-            }}
-          />
-        ))}
-      </div>
+      <img src="/interviewer.jpg" alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl brightness-75" />
+      <img src="/interviewer.jpg" alt="AI interviewer" className="absolute inset-y-0 left-1/2 -translate-x-1/2 h-full w-auto max-w-full object-cover object-top" />
+      <div
+        className="absolute inset-0 pointer-events-none border-2 transition-colors duration-500"
+        style={{ borderColor: status ? color : "transparent" }}
+      />
+      {status && (
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-black/55 px-4 py-2 backdrop-blur-sm" aria-hidden="true">
+          {BARS.map((height, i) => (
+            <span
+              key={i}
+              className="iq-bar w-1 rounded-full"
+              style={{
+                height: height / 5,
+                backgroundColor: color,
+                animation: `iq-wave ${isSpeaking ? 0.9 : 2}s ease-in-out ${(i % 6) * 0.12}s infinite`,
+              }}
+            />
+          ))}
+        </div>
+      )}
 
       <div className="absolute left-2 bottom-2 flex items-center gap-2 rounded-lg bg-black/60 px-2.5 py-1 backdrop-blur-sm">
         <span className="text-[10px] font-medium text-white">AI Interviewer</span>
