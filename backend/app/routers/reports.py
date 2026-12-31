@@ -8,6 +8,7 @@ from app.services.evaluation_service import (
 )
 from app.services.pdf_service import build_report_pdf
 from app.database import get_db
+from app.services.text_utils import was_pasted
 from app.models.session import Session
 from app.auth.dependencies import get_current_user
 from app.core.llm_guard import llm_limit
@@ -68,6 +69,7 @@ async def generate(session_id: str, current_user: dict = Depends(llm_limit("repo
                         difficulty=str(q.difficulty.value),
                         answer_text=answer.text,
                         job_role=session.job_role,
+                        pasted=was_pasted(data, q.id),
                     )
             except Exception as eval_err:
                 logger.warning(f"Eval error for question {q.id} in session {session_id}: {eval_err}")
