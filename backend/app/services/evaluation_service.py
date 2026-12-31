@@ -2,6 +2,7 @@ from app.services.groq_service import call_groq_json
 from app.prompts.evaluator import build_evaluation_prompt
 from app.models.session import Feedback
 import re
+from app.services.text_utils import strip_markdown
 from typing import Optional
 
 VALID_SENTIMENTS = {
@@ -44,9 +45,9 @@ def _coerce_list(raw) -> list:
     if raw is None:
         return []
     if isinstance(raw, str):
-        return [raw] if raw.strip() else []
+        return [strip_markdown(raw)] if raw.strip() else []
     if isinstance(raw, (list, tuple)):
-        return [str(item) for item in raw if item is not None and str(item).strip()]
+        return [strip_markdown(item) for item in raw if item is not None and str(item).strip()]
     return []
 
 
@@ -56,7 +57,7 @@ def _coerce_text(raw) -> str:
     return raw if isinstance(raw, str) else str(raw)
 
 
-async def evaluate_answer(question_id: str, question_text: str, category: str, difficulty: str, answer_text: str, job_role: str) -> Feedback:
+async def evaluate_answer(question_id: str, question_text: str, category: str, difficulty: str, answer_text: str, job_role: str, pasted: bool = False) -> Feedback:
     prompt = build_evaluation_prompt(question_text, category, difficulty, answer_text, job_role)
     data = await call_groq_json(prompt)
 
@@ -78,9 +79,9 @@ async def evaluate_answer(question_id: str, question_text: str, category: str, d
         score=score,
         strengths=_coerce_list(data.get("strengths")),
         weaknesses=_coerce_list(data.get("weaknesses")),
-        ideal_answer=_coerce_text(data.get("ideal_answer", "")),
+        ideal_answer=strip_markdown(_coerce_text(data.get("ideal_answer", ""))),
         suggestions=_coerce_list(data.get("suggestions")),
-        sentiment=sentiment,
-        intent=_coerce_text(data.get("intent", "")),
+        sentiment="cheated" if pasted else sentiment,
+        intent="pasted_answer" if pasted else _coerce_text(data.get("intent", "")),
         answer_tips=_coerce_list(data.get("answer_tips")),
     )
