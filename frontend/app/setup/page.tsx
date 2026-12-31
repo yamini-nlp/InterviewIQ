@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/Card";
+import { ResumeUpload } from "@/components/setup/ResumeUpload";
 import { generateQuestions } from "@/lib/api";
 import { saveSession } from "@/lib/storage";
 import { Loader2, ChevronRight } from "lucide-react";
@@ -20,6 +21,7 @@ export default function Setup() {
   const [resumeText, setResumeText] = useState("");
   const [mode, setMode] = useState<"practice" | "simulation">("practice");
   const [loading, setLoading] = useState(false);
+  const [parsing, setParsing] = useState(false);
   const [error, setError] = useState("");
 
   const handleStart = async () => {
@@ -74,11 +76,10 @@ export default function Setup() {
           </Card>
           <Card>
             <CardHeader><CardTitle>Resume (optional)</CardTitle></CardHeader>
-            <textarea placeholder="Paste your resume text to get questions based on your experience..." value={resumeText} onChange={(e) => setResumeText(e.target.value)}
-              rows={5} maxLength={5000} className="w-full border border-neutral-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-accent/40 placeholder-neutral-400 resize-none" />
+            <ResumeUpload onText={setResumeText} onBusy={setParsing} />
           </Card>
           {error && <p className="text-sm text-error-500 bg-error-500/10 border border-error-500/20 px-4 py-2.5 rounded-xl">{error}</p>}
-          <Button size="lg" className="w-full" onClick={handleStart} disabled={loading}>
+          <Button size="lg" className="w-full" onClick={handleStart} disabled={loading || parsing}>
             {loading ? <><Loader2 size={16} className="animate-spin" /> Generating Questions...</> : <>Start Interview <ChevronRight size={16} /></>}
           </Button>
         </div>
