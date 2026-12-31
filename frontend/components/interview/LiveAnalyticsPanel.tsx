@@ -26,7 +26,7 @@ const IC: Record<string, string> = { genuine_answer: "#10b981", face_saving_asse
 const EXPRESSION_ORDER = ["neutral", "happy", "sad", "angry", "fearful", "disgusted", "surprised"];
 
 function ec(e: string) { return EC[e] || "#9ca3af"; }
-function ic(l: string) { return IC[l] || "#a78bfa"; }
+function ic(l: string) { if (l === "pasted_answer") return "#ef4444"; return IC[l] || "#a78bfa"; }
 function sc(s: string) { return s === "positive" ? "#10b981" : s === "negative" ? "#ef4444" : "#9ca3af"; }
 function tc(t: string) { return t === "improving" ? "#10b981" : t === "declining" ? "#ef4444" : t === "volatile" ? "#f59e0b" : "#9ca3af"; }
 
