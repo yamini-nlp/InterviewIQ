@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Depends
 from app.models.question import GenerateQuestionsRequest
 from app.services.question_service import generate_questions
 from app.services.groq_service import transcribe_audio
+from app.services.resume_parser import ResumeError, parse_resume
 from app.database import get_db
 from app.models.session import SessionMode
 from app.core.llm_guard import llm_limit
@@ -15,10 +16,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/questions", tags=["questions"])
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
+MAX_RESUME_BYTES = 4 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
-async def _read_limited(upload: UploadFile, limit: int) -> bytes:
+async def _read_limited(upload: UploadFile, limit: int, too_large: str = "Audio file is too large") -> bytes:
     buffer = bytearray()
     while True:
         chunk = await upload.read(UPLOAD_CHUNK_BYTES)
@@ -26,7 +28,7 @@ async def _read_limited(upload: UploadFile, limit: int) -> bytes:
             return bytes(buffer)
         buffer.extend(chunk)
         if len(buffer) > limit:
-            raise HTTPException(status_code=413, detail="Audio file is too large")
+            raise HTTPException(status_code=413, detail=too_large)
 
 
 @router.post("/generate")
@@ -81,6 +83,18 @@ async def generate(request: GenerateQuestionsRequest, current_user: dict = Depen
         raise HTTPException(
             status_code=500, detail="An unexpected error occurred. Please try again later."
         )
+
+
+@router.post("/parse-resume")
+async def upload_resume(file: UploadFile = File(...), current_user: dict = Depends(llm_limit("resume", 6))):
+    data = await _read_limited(file, MAX_RESUME_BYTES, "Resume must be 4 MB or smaller")
+    try:
+        return await parse_resume(data, file.filename or "")
+    except ResumeError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        logger.error(f"Resume parsing failed: {e}", exc_info=True)
+        raise HTTPException(status_code=502, detail="Your resume couldn't be read right now. Please try again.")
 
 
 @router.post("/transcribe")
