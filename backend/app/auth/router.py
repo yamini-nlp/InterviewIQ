@@ -29,8 +29,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 ACCESS_COOKIE = "iq_access_token"
 REFRESH_COOKIE = "iq_refresh_token"
 
-GENERIC_INVALID_CREDENTIALS_MESSAGE = "Invalid credentials"
-GENERIC_REGISTRATION_FAILURE_MESSAGE = "Unable to create an account with these details"
+GENERIC_INVALID_CREDENTIALS_MESSAGE = "Incorrect email or password. Please try again."
+EMAIL_TAKEN_MESSAGE = "This email is already registered. Please sign in instead."
 _DUMMY_PASSWORD_HASH = hash_password("placeholder-password-for-timing")
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -158,7 +158,7 @@ async def register(req: RegisterRequest, request: Request, response: Response):
     password_hash = hash_password(req.password)
     existing = await db.users.find_one({"email": email})
     if existing:
-        raise HTTPException(status_code=400, detail=GENERIC_REGISTRATION_FAILURE_MESSAGE)
+        raise HTTPException(status_code=409, detail=EMAIL_TAKEN_MESSAGE)
     user_id = str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat()
     try:
@@ -173,7 +173,7 @@ async def register(req: RegisterRequest, request: Request, response: Response):
             }
         )
     except DuplicateKeyError:
-        raise HTTPException(status_code=400, detail=GENERIC_REGISTRATION_FAILURE_MESSAGE)
+        raise HTTPException(status_code=409, detail=EMAIL_TAKEN_MESSAGE)
     access = create_access_token(user_id)
     refresh, jti = create_refresh_token(user_id)
     expire_at = datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_expire_days)
@@ -192,6 +192,11 @@ async def register(req: RegisterRequest, request: Request, response: Response):
 
 @router.post("/login")
 async def login(req: LoginRequest, request: Request, response: Response):
+    email = req.email.lower().strip()
+    if not _EMAIL_RE.match(email):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address")
+    if not req.password:
+        raise HTTPException(status_code=400, detail="Please enter your password")
     client_ip = get_client_ip(request)
     await check_rate_limit(
         key=f"login:{client_ip}",
@@ -201,12 +206,11 @@ async def login(req: LoginRequest, request: Request, response: Response):
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
-    email = req.email.lower().strip()
     key = throttle_key(client_ip, email)
     await ensure_not_locked(db, key)
     user = await db.users.find_one({"email": email})
     password_hash = user["password_hash"] if user else _DUMMY_PASSWORD_HASH
-    password_ok = verify_password(req.password, password_hash)
+    password_ok = len(req.password.encode("utf-8")) <= MAX_PASSWORD_BYTES and verify_password(req.password, password_hash)
 
     if not user or not password_ok:
         await record_failure(db, key)
