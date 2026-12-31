@@ -1,4 +1,5 @@
 "use client";
+import { cleanText } from "@/lib/clean-text";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { getReport, generateReport, downloadReportPDF } from "@/lib/api";
@@ -327,7 +328,7 @@ export default function ReportPage() {
                       <div>
                         <p className="text-xs font-medium text-accent mb-2">Your Answer</p>
                         <div className="bg-neutral-100 rounded-xl p-4 border border-neutral-200">
-                          <p className="text-sm text-neutral-800 leading-relaxed whitespace-pre-wrap">{q.answer}</p>
+                          <p className="text-sm text-neutral-800 leading-relaxed whitespace-pre-wrap">{cleanText(q.answer)}</p>
                         </div>
                       </div>
 
@@ -370,7 +371,7 @@ export default function ReportPage() {
                             Ideal Answer That Scores Well & Impresses the Interviewer
                           </p>
                           <div className="bg-success-500/5 rounded-xl p-4 border border-success-500/20">
-                            <p className="text-sm text-neutral-800 leading-relaxed whitespace-pre-wrap">{q.ideal_answer}</p>
+                            <p className="text-sm text-neutral-800 leading-relaxed whitespace-pre-wrap">{cleanText(q.ideal_answer)}</p>
                           </div>
                         </div>
                       )}
