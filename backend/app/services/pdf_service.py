@@ -2,6 +2,8 @@ from io import BytesIO
 from datetime import datetime, timezone
 from typing import Dict
 from xml.sax.saxutils import escape
+import unicodedata
+from app.services.text_utils import strip_markdown
 
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -80,20 +82,49 @@ UNSUPPORTED_CHAR_MAP = {
     "\u00a0": " ",
     "\u2212": "-",
     "\ufeff": "",
+    "\u2192": "->",
+    "\u2190": "<-",
+    "\u2264": "<=",
+    "\u2265": ">=",
+    "\u2260": "!=",
+    "\u2248": "~",
 }
+
+
+def _printable_char(ch):
+    if ch == "\n":
+        return ch
+    if ch == "\t":
+        return "    "
+    ch = UNSUPPORTED_CHAR_MAP.get(ch, ch)
+    if len(ch) != 1:
+        return ch
+    category = unicodedata.category(ch)
+    if category == "Zs":
+        return " "
+    if category in ("Cc", "Cf", "Mn", "So") or ch == "\u00ad":
+        return ""
+    for candidate in (ch, unicodedata.normalize("NFKD", ch)):
+        try:
+            candidate.encode("cp1252")
+            return candidate
+        except UnicodeEncodeError:
+            continue
+    return "?"
 
 
 def sanitize_text(text):
     if text is None:
         return ""
-    text = str(text)
-    for bad, good in UNSUPPORTED_CHAR_MAP.items():
-        text = text.replace(bad, good)
-    return text
+    return "".join(_printable_char(ch) for ch in strip_markdown(text))
 
 
 def esc(text):
-    return escape(sanitize_text(text)).replace("\n", "<br/>")
+    lines = []
+    for line in sanitize_text(text).split("\n"):
+        body = line.lstrip(" ")
+        lines.append("&nbsp;" * (len(line) - len(body)) + escape(body))
+    return "<br/>".join(lines)
 
 
 def hex_to_color(h):
@@ -405,7 +436,7 @@ def question_block(idx, q, styles):
 
     ideal = q.get("ideal_answer", "")
     if ideal:
-        flow.append(Paragraph("IDEAL ANSWER THAT SCORES WELL & IMPRESSES THE INTERVIEWER", styles["label"]))
+        flow.append(Paragraph("IDEAL 10/10 ANSWER", styles["label"]))
         flow.append(panel(Paragraph(esc(ideal), styles["body"]), bg=PANEL_ACCENT, border=ACCENT_LIGHT))
         flow.append(Spacer(1, 6))
 
