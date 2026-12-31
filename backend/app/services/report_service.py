@@ -1,3 +1,4 @@
+from app.services.text_utils import strip_markdown
 from app.models.session import Session, Feedback
 from app.models.report import Report, CategoryScore
 from app.services.groq_service import call_groq_json
@@ -58,7 +59,7 @@ async def generate_report(session: Session) -> Report:
             "question": q.text,
             "category": q.category.value,
             "difficulty": q.difficulty.value,
-            "answer": a.text if a else "(No answer provided)",
+            "answer": strip_markdown(a.text if a else "(No answer provided)"),
             "score": f.score if scored else (0 if status == "skipped" else None),
             "correctness": f.correctness if scored else ("Skipped" if status == "skipped" else "Not Scored"),
             "sentiment": f.sentiment if scored else "",
@@ -136,6 +137,8 @@ Scoring guide for hiring_recommendation:
         logger.warning(f"Narrative analysis failed for session {session.id}, returning scores only: {e}")
         report.overall_sentiment = dominant_sentiment
         report.overall_intent = dominant_intent
+        if intent_counts.get("pasted_answer"):
+            report.overall_intent = f"Pasted content was detected in {intent_counts['pasted_answer']} answer(s), so those are not counted as genuine answers."
         return report
 
     hiring_rec = ai_data.get("hiring_recommendation", "Maybe")
@@ -151,4 +154,7 @@ Scoring guide for hiring_recommendation:
     report.overall_sentiment = ai_data.get("overall_sentiment", dominant_sentiment)
     report.overall_intent = ai_data.get("overall_intent", dominant_intent)
     report.hiring_recommendation = hiring_rec
+    pasted_count = intent_counts.get("pasted_answer", 0)
+    if pasted_count:
+        report.overall_intent = f"Pasted content was detected in {pasted_count} answer(s), so those are not counted as genuine answers."
     return report
