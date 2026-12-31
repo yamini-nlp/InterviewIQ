@@ -8,6 +8,8 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { CheckCircle2, XCircle, Lightbulb, TrendingUp, ChevronDown } from "lucide-react";
 import { cn, scoreColor } from "@/lib/utils";
 
+import { cleanText } from "@/lib/clean-text";
+
 interface FeedbackCardProps {
   feedback: Feedback | null;
   answer?: string;
@@ -111,7 +113,7 @@ export function FeedbackCard({ feedback, answer, loading = false, error = null, 
           defaultOpen
         >
           <div className="bg-neutral-100 rounded-xl p-3 border border-neutral-200">
-            <p className="text-sm text-neutral-700 leading-relaxed whitespace-pre-wrap">{answer}</p>
+            <p className="text-sm text-neutral-700 leading-relaxed whitespace-pre-wrap">{cleanText(answer)}</p>
           </div>
         </CollapsibleSection>
       )}
@@ -127,7 +129,7 @@ export function FeedbackCard({ feedback, answer, loading = false, error = null, 
             {feedback.strengths.map((s, i) => (
               <li key={i} className="text-sm text-neutral-700 flex gap-2">
                 <span className="text-success-500 mt-0.5">•</span>
-                {s}
+                {cleanText(s)}
               </li>
             ))}
           </ul>
@@ -145,7 +147,7 @@ export function FeedbackCard({ feedback, answer, loading = false, error = null, 
             {feedback.weaknesses.map((w, i) => (
               <li key={i} className="text-sm text-neutral-700 flex gap-2">
                 <span className="text-error-500 mt-0.5">•</span>
-                {w}
+                {cleanText(w)}
               </li>
             ))}
           </ul>
@@ -159,7 +161,7 @@ export function FeedbackCard({ feedback, answer, loading = false, error = null, 
         defaultOpen={false}
       >
         <div className="bg-neutral-100 rounded-xl p-4 border border-neutral-200">
-          <p className="text-sm text-neutral-700 leading-relaxed">{feedback.ideal_answer}</p>
+          <p className="text-sm text-neutral-700 leading-relaxed whitespace-pre-wrap">{cleanText(feedback.ideal_answer)}</p>
         </div>
       </CollapsibleSection>
 
@@ -174,7 +176,7 @@ export function FeedbackCard({ feedback, answer, loading = false, error = null, 
             {feedback.suggestions.map((s, i) => (
               <li key={i} className="text-sm text-neutral-700 flex gap-2">
                 <span className="text-warning-500 mt-0.5">→</span>
-                {s}
+                {cleanText(s)}
               </li>
             ))}
           </ul>
