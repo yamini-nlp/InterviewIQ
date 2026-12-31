@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import Link from "next/link";
+import { AuthError, validateEmail } from "@/lib/auth-errors";
 import { Check, X } from "lucide-react";
 
 function getPasswordChecks(password: string) {
@@ -20,6 +21,7 @@ export default function Register() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [emailTaken, setEmailTaken] = useState(false);
   const [loading, setLoading] = useState(false);
   const [passwordTouched, setPasswordTouched] = useState(false);
 
@@ -29,17 +31,24 @@ export default function Register() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setEmailTaken(false);
     setPasswordTouched(true);
-    if (!passwordValid) {
-      setError("Please meet all password requirements below.");
+    const problem =
+      (name.trim() ? "" : "Please enter your name.") ||
+      validateEmail(email) ||
+      (passwordValid ? "" : "Please meet all password requirements below.") ||
+      (new TextEncoder().encode(password).length > 72 ? "Password is too long. Please use a shorter one." : "");
+    if (problem) {
+      setError(problem);
       return;
     }
     setLoading(true);
     try {
-      await register(email, password, name);
+      await register(email.trim(), password, name.trim());
       router.push("/setup");
     } catch (err: any) {
       setError(err.message || "Registration failed");
+      setEmailTaken(err instanceof AuthError && err.status === 409);
     } finally {
       setLoading(false);
     }
@@ -54,11 +63,12 @@ export default function Register() {
         </div>
 
         <div className="glass rounded-2xl p-8">
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form noValidate onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label className="block text-sm text-neutral-500 mb-1.5 font-mono">FULL NAME</label>
               <input
                 type="text"
+                maxLength={100}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
@@ -72,7 +82,11 @@ export default function Register() {
               <input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setError("");
+                  setEmailTaken(false);
+                }}
                 required
                 className="w-full rounded-xl px-4 py-3 border border-neutral-200 focus:outline-none focus:border-accent/50 transition-colors"
                 placeholder="you@example.com"
@@ -107,8 +121,13 @@ export default function Register() {
             </div>
 
             {error && (
-              <div className="bg-error-500/10 border border-error-500/20 rounded-xl px-4 py-3">
+              <div role="alert" className="bg-error-500/10 border border-error-500/20 rounded-xl px-4 py-3">
                 <p className="text-error-500 text-sm">{error}</p>
+                {emailTaken && (
+                  <Link href="/login" className="mt-1 inline-block text-sm font-medium text-accent underline">
+                    Go to sign in
+                  </Link>
+                )}
               </div>
             )}
 
