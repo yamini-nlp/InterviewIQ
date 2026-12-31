@@ -106,7 +106,10 @@ interface NavGroup {
 const NAV_GROUPS: NavGroup[] = [
   {
     label: "Overview",
-    items: [{ label: "Home", href: "/", icon: Home }],
+    items: [
+      { label: "Home", href: "/", icon: Home },
+      { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+    ],
   },
   {
     label: "Practice",
@@ -115,10 +118,6 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Practice Mode", href: "/practice", icon: BookOpen },
       { label: "Live Simulation", href: "/simulation", icon: Video },
     ],
-  },
-  {
-    label: "Reports",
-    items: [{ label: "Dashboard", href: "/dashboard", icon: LayoutDashboard }],
   },
   {
     label: "MLIM Insights",
