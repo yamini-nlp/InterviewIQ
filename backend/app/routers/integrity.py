@@ -55,7 +55,7 @@ async def log_events(batch: IntegrityBatch, current_user: dict = Depends(get_cur
 
         events_by_session: Dict[str, list] = defaultdict(list)
         for e in batch.events:
-            events_by_session[e.session_id].append(e.model_dump())
+            events_by_session[e.session_id].append({**e.model_dump(), "logged_at": now})
 
         for session_id, events in events_by_session.items():
             await db.sessions.update_one(
