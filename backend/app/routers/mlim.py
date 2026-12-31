@@ -14,6 +14,7 @@ from app.services.mlim.escalation import evaluate_escalation
 from app.services.mlim.fairness import run_fairness_probe
 from app.services.privacy_service import add_laplace_noise
 from app.services.evaluation_service import is_skipped_answer
+from app.services.text_utils import was_pasted
 from app.services.mlim.gstl import GOAL_KEYS
 from app.auth.dependencies import get_current_user, require_admin
 from app.core.llm_guard import llm_limit
@@ -381,6 +382,21 @@ async def analyze_stream(request: MLIMAnalyzeRequest, current_user: dict = Depen
                 job_role=request.job_role,
                 longitudinal_history=interaction_history,
             )
+            if was_pasted(session, request.question_id):
+                ifl = ifl.model_copy(update={
+                    "intent_label": "pasted_answer",
+                    "intent_confidence": 1.0,
+                    "intent_distribution": {"pasted_answer": 1.0},
+                    "entropy": 0.0,
+                    "should_solicit_clarification": False,
+                    "clarification_prompt": None,
+                    "intent_aware_response_modifier": "proceed_standard",
+                    "failure_mode_detected": "none",
+                    "failure_mode_explanation": None,
+                    "attributions": [],
+                    "counterfactual": "A paste was detected for this answer, so it is not treated as a genuine answer.",
+                })
+
             yield _sse_event({"type": "layer", "layer": "ifl", "data": ifl.model_dump()})
 
             result = MLIMAnalysis(
