@@ -3,13 +3,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { useSessionAnalyses } from "@/hooks/useMLIM";
-import {
-  ValenceArousalPlot,
-  GoalBeliefAreaChart,
-  EntropyLineChart,
-  FailureModeTimeline,
-} from "@/components/mlim/MLIMAnalyticsCharts";
-import { MLIMInsights } from "@/components/mlim/MLIMInsights";
+import { PlainInsights } from "@/components/mlim/PlainInsights";
 import { AlertTriangle, ChevronRight, Loader2 } from "lucide-react";
 import { getSessions } from "@/lib/api";
 import { formatDate } from "@/lib/utils";
@@ -62,7 +56,7 @@ function SessionPicker() {
         <Link href="/setup" className="text-primary-500 underline">
           Start an interview
         </Link>{" "}
-        to see MLIM analytics.
+        to see your insights.
       </div>
     );
   }
@@ -99,9 +93,9 @@ function MLIMDashboardContent() {
       <div className="pt-8 pb-16 px-6 max-w-5xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <div>
-            <h1 className="font-display text-3xl font-bold">MLIM Analytics</h1>
+            <h1 className="font-display text-3xl font-bold">Your Interview Insights</h1>
             <p className="text-neutral-500 mt-1">
-              {sessionId ? `Session ${sessionId}` : "Select a session to view MLIM analytics"}
+              {sessionId ? "How your answers came across" : "Choose an interview to see how your answers came across"}
             </p>
           </div>
           <Link href="/dashboard">
@@ -117,13 +111,7 @@ function MLIMDashboardContent() {
             {error}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6">
-            <ValenceArousalPlot analyses={analyses} loading={loading} />
-            <GoalBeliefAreaChart analyses={analyses} loading={loading} />
-            <EntropyLineChart analyses={analyses} loading={loading} />
-            <FailureModeTimeline analyses={analyses} loading={loading} />
-            <MLIMInsights sessionId={sessionId} analyses={analyses} />
-          </div>
+          <PlainInsights sessionId={sessionId} analyses={analyses} loading={loading} />
         )}
       </div>
     </div>
