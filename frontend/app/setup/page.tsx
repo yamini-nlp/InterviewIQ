@@ -43,7 +43,7 @@ export default function Setup() {
       <div className="pt-8 pb-16 px-6 max-w-3xl mx-auto">
         <div className="mb-10">
           <h1 className="font-display text-4xl font-bold mb-2">Setup Interview</h1>
-          <p className="text-neutral-500">Configure your session and let AI generate tailored questions.</p>
+          <p className="text-neutral-500">Get 10 questions built from your role, job description and optional resume.</p>
         </div>
         <div className="space-y-6">
           <Card>
@@ -52,7 +52,7 @@ export default function Setup() {
               {(["practice", "simulation"] as const).map((m) => (
                 <button key={m} onClick={() => setMode(m)} className={`p-4 rounded-xl border text-left transition-all ${mode === m ? "border-accent/60 bg-accent/10" : "border-neutral-200 hover:border-neutral-300"}`}>
                   <p className="font-semibold capitalize mb-1">{m}</p>
-                  <p className="text-xs text-neutral-500">{m === "practice" ? "Get instant AI feedback after each answer" : "Realistic interview — feedback only at the end"}</p>
+                  <p className="text-xs text-neutral-500">{m === "practice" ? "Score and feedback after each answer" : "Interviewer-style replies, scores at the end"}</p>
                 </button>
               ))}
             </div>
