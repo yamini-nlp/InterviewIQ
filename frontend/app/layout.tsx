@@ -6,7 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 
 export const metadata: Metadata = {
   title: "InterviewIQ — AI Interview Coach",
-  description: "Practice, simulate, and ace your next interview with AI-powered MLIM analysis",
+  description: "Practise role-specific interviews by voice or text, get scored feedback and see how your answers come across",
 };
 
 const themeInitScript = `
