@@ -368,7 +368,7 @@ export default function ReportPage() {
                       {q.ideal_answer && (
                         <div>
                           <p className="text-xs font-medium text-success-600 mb-2">
-                            Ideal Answer That Scores Well & Impresses the Interviewer
+                            Model answer
                           </p>
                           <div className="bg-success-500/5 rounded-xl p-4 border border-success-500/20">
                             <p className="text-sm text-neutral-800 leading-relaxed whitespace-pre-wrap">{cleanText(q.ideal_answer)}</p>
