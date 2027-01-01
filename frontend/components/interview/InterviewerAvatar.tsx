@@ -1,5 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { createMotion, type AvatarMood } from "@/lib/avatar/motion";
+import { createAvatarRenderer, type AvatarRenderer } from "@/lib/avatar/renderer";
+import { VisemeTrack } from "@/lib/avatar/visemes";
 
 interface Props {
   text: string;
@@ -37,9 +40,57 @@ const BARS = [18, 30, 46, 64, 40, 78, 96, 70, 110, 70, 96, 78, 40, 64, 46, 30, 1
 
 export function InterviewerAvatar({ text, speaking, onSpeakEnd, thinking = false, listening = false }: Props) {
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isAnimated, setIsAnimated] = useState(false);
   const onSpeakEndRef = useRef(onSpeakEnd);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const trackRef = useRef<VisemeTrack>(new VisemeTrack());
+  const moodRef = useRef<AvatarMood>("idle");
 
   onSpeakEndRef.current = onSpeakEnd;
+  moodRef.current = isSpeaking ? "speaking" : thinking ? "thinking" : listening ? "listening" : "idle";
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let renderer: AvatarRenderer | null = null;
+    let frame = 0;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motion = createMotion(trackRef.current, reducedMotion);
+    const image = new Image();
+
+    const loop = (now: number) => {
+      renderer?.draw(motion(now, moodRef.current));
+      frame = requestAnimationFrame(loop);
+    };
+
+    const handleLost = (event: Event) => {
+      event.preventDefault();
+      cancelAnimationFrame(frame);
+      setIsAnimated(false);
+    };
+
+    const handleReady = () => {
+      renderer?.destroy();
+      renderer = createAvatarRenderer(canvas, image);
+      if (!renderer) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(loop);
+      setIsAnimated(true);
+    };
+
+    image.onload = handleReady;
+    canvas.addEventListener("webglcontextlost", handleLost);
+    canvas.addEventListener("webglcontextrestored", handleReady);
+    image.src = "/interviewer.jpg";
+
+    return () => {
+      image.onload = null;
+      canvas.removeEventListener("webglcontextlost", handleLost);
+      canvas.removeEventListener("webglcontextrestored", handleReady);
+      cancelAnimationFrame(frame);
+      renderer?.destroy();
+    };
+  }, []);
 
   useEffect(() => {
     if (!speaking || !text) return;
@@ -48,11 +99,13 @@ export function InterviewerAvatar({ text, speaking, onSpeakEnd, thinking = false
     let starter: ReturnType<typeof setTimeout> | undefined;
     const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
     const utterances: SpeechSynthesisUtterance[] = [];
+    const track = trackRef.current;
 
     const finish = () => {
       if (cancelled) return;
       cancelled = true;
       if (watchdog) clearTimeout(watchdog);
+      track.stop();
       setIsSpeaking(false);
       onSpeakEndRef.current?.();
     };
@@ -84,12 +137,18 @@ export function InterviewerAvatar({ text, speaking, onSpeakEnd, thinking = false
       const advance = () => {
         if (settled || cancelled) return;
         settled = true;
+        track.stop();
         if (watchdog) clearTimeout(watchdog);
         starter = setTimeout(() => speakChunk(position + 1), 220);
       };
       utterance.onstart = () => {
         if (cancelled) return;
+        track.start(chunk, performance.now(), SPEECH_RATE);
         setIsSpeaking(true);
+      };
+      utterance.onboundary = (event) => {
+        if (cancelled || settled) return;
+        track.sync(event.charIndex, performance.now());
       };
       utterance.onend = advance;
       utterance.onerror = advance;
@@ -119,6 +178,7 @@ export function InterviewerAvatar({ text, speaking, onSpeakEnd, thinking = false
       synth.removeEventListener("voiceschanged", begin);
       if (watchdog) clearTimeout(watchdog);
       if (starter) clearTimeout(starter);
+      track.stop();
       setIsSpeaking(false);
       synth.cancel();
     };
@@ -133,6 +193,11 @@ export function InterviewerAvatar({ text, speaking, onSpeakEnd, thinking = false
 @media (prefers-reduced-motion: reduce) { .iq-bar { animation: none !important; } }`}</style>
       <img src="/interviewer.jpg" alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl brightness-75" />
       <img src="/interviewer.jpg" alt="AI interviewer" className="absolute inset-y-0 left-1/2 -translate-x-1/2 h-full w-auto max-w-full object-cover object-top" />
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className={`absolute inset-y-0 left-1/2 -translate-x-1/2 h-full w-auto max-w-full object-cover object-top transition-opacity duration-300 ${isAnimated ? "opacity-100" : "opacity-0"}`}
+      />
       <div
         className="absolute inset-0 pointer-events-none border-2 transition-colors duration-500"
         style={{ borderColor: status ? color : "transparent" }}
