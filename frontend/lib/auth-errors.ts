@@ -22,6 +22,7 @@ export function authErrorMessage(status: number, body: any, retryAfter: string |
       const minutes = Math.ceil(seconds / 60);
       return `Too many attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`;
     }
+    if (typeof body?.detail === "string") return body.detail;
     return "Too many attempts. Please wait a little and try again.";
   }
   if (typeof body?.detail === "string") return body.detail;
