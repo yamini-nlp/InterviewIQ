@@ -22,11 +22,12 @@ from app.routers.mlim import update_escalation
 
 def _make_asl(
     affective_masking_detected: bool = False,
-    sentiment_confidence: float = 0.5,
+    masking_confidence: float = 0.0,
 ) -> ASLOutput:
     return ASLOutput(
         sentiment="positive",
-        sentiment_confidence=sentiment_confidence,
+        sentiment_confidence=0.95,
+        masking_confidence=masking_confidence,
         valence=0.5,
         arousal=0.5,
         uncertainty_s=0.2,
@@ -118,7 +119,7 @@ def test_high_confidence_masking_triggers_escalation():
     analysis = _make_analysis(
         asl=_make_asl(
             affective_masking_detected=True,
-            sentiment_confidence=MASKING_CONFIDENCE_ESCALATION_THRESHOLD + 0.1,
+            masking_confidence=MASKING_CONFIDENCE_ESCALATION_THRESHOLD + 0.1,
         ),
         gstl=_make_gstl(stress_indicators=0.1),
         ifl=_make_ifl(entropy=0.1),
@@ -132,7 +133,7 @@ def test_high_confidence_masking_triggers_escalation():
 
 def test_neither_condition_returns_none():
     analysis = _make_analysis(
-        asl=_make_asl(affective_masking_detected=False, sentiment_confidence=0.5),
+        asl=_make_asl(affective_masking_detected=False),
         gstl=_make_gstl(stress_indicators=0.1),
         ifl=_make_ifl(entropy=0.1),
     )
@@ -146,7 +147,7 @@ def test_low_confidence_masking_does_not_trigger():
     analysis = _make_analysis(
         asl=_make_asl(
             affective_masking_detected=True,
-            sentiment_confidence=MASKING_CONFIDENCE_ESCALATION_THRESHOLD - 0.1,
+            masking_confidence=MASKING_CONFIDENCE_ESCALATION_THRESHOLD - 0.1,
         ),
         gstl=_make_gstl(stress_indicators=0.1),
         ifl=_make_ifl(entropy=0.1),

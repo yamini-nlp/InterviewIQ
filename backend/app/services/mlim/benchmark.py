@@ -68,6 +68,8 @@ def mutual_information(joint_counts: Dict[Tuple[str, str], int]) -> float:
 
 
 def compute_mi_comparison(analyses: List[MLIMAnalysis]) -> MIComparisonResult:
+    """The full signal refines the sentiment-only signal, so its MI is never lower.
+    A higher value is therefore not evidence that the full pipeline is better."""
     sentiment_joint_counts: Dict[Tuple[str, str], int] = defaultdict(int)
     full_joint_counts: Dict[Tuple[str, str], int] = defaultdict(int)
     sentiment_action_counts: Dict[str, int] = defaultdict(int)
@@ -102,7 +104,6 @@ def compute_mi_comparison(analyses: List[MLIMAnalysis]) -> MIComparisonResult:
     return MIComparisonResult(
         mi_sentiment_only=mi_sentiment_only,
         mi_full_signal=mi_full_signal,
-        mlim_strictly_more_informative=mi_full_signal > mi_sentiment_only,
         sample_size=sample_size,
         sentiment_only_action_distribution=sentiment_only_action_distribution,
         full_signal_action_distribution=full_signal_action_distribution,

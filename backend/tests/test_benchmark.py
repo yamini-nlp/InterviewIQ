@@ -82,7 +82,7 @@ def _make_analysis(
     )
 
 
-def test_mlim_strictly_more_informative_when_intent_independent_of_sentiment():
+def test_full_signal_mi_is_higher_when_intent_independent_of_sentiment():
     analyses = [
         _make_analysis(
             "s1", "genuine_answer", "positive", "demonstrate_competence", "representative"
@@ -103,7 +103,6 @@ def test_mlim_strictly_more_informative_when_intent_independent_of_sentiment():
     assert result.sample_size == 4
     assert result.mi_sentiment_only == pytest.approx(0.0, abs=1e-9)
     assert result.mi_full_signal > result.mi_sentiment_only
-    assert result.mlim_strictly_more_informative is True
 
 
 def test_degenerate_single_intent_label_yields_zero_mi_without_error():
@@ -124,7 +123,6 @@ def test_degenerate_single_intent_label_yields_zero_mi_without_error():
     assert result.sample_size == 3
     assert result.mi_sentiment_only == pytest.approx(0.0, abs=1e-9)
     assert result.mi_full_signal == pytest.approx(0.0, abs=1e-9)
-    assert result.mlim_strictly_more_informative is False
 
 
 def test_reduce_to_sentiment_only_maps_known_sentiments():

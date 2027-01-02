@@ -37,6 +37,7 @@ class ASLOutput(BaseModel):
     arousal: float
     uncertainty_s: float
     affective_masking_detected: bool
+    masking_confidence: float = 0.0
     masking_reason: Optional[str] = None
     lexicon_sentiment: str
     lexicon_confidence: float
@@ -215,7 +216,6 @@ class FairnessProbeResult(BaseModel):
 class MIComparisonResult(BaseModel):
     mi_sentiment_only: float
     mi_full_signal: float
-    mlim_strictly_more_informative: bool
     sample_size: int
     sentiment_only_action_distribution: Dict[str, float]
     full_signal_action_distribution: Dict[str, float]

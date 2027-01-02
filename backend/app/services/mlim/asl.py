@@ -145,6 +145,7 @@ Respond ONLY in this exact JSON format:
   "arousal": <float 0.0-1.0, where 0=calm, 1=highly activated>,
   "uncertainty_s": <float 0.0-1.0, how uncertain is the sentiment classification>,
   "affective_masking_detected": <boolean, true if surface affect likely misrepresents underlying state>,
+  "masking_confidence": <float 0.0-1.0, how confident you are that masking is present, 0 if none>,
   "masking_reason": "<brief explanation if masking detected, else null>"
 }}"""
 
@@ -200,6 +201,12 @@ async def _compute_asl_impl(
         if str(masking_reason).lower() in ("null", "none"):
             masking_reason = None
 
+        masking_confidence = (
+            max(0.0, min(1.0, safe_float(data.get("masking_confidence", 0.0), 0.0)))
+            if affective_masking_detected
+            else 0.0
+        )
+
         disagreement, uncertainty_s = _reconcile(
             lexicon_sentiment, llm_sentiment, lexicon_confidence, uncertainty_s
         )
@@ -211,6 +218,7 @@ async def _compute_asl_impl(
             arousal=arousal,
             uncertainty_s=uncertainty_s,
             affective_masking_detected=affective_masking_detected,
+            masking_confidence=masking_confidence,
             masking_reason=masking_reason,
             lexicon_sentiment=lexicon_sentiment,
             lexicon_confidence=lexicon_confidence,

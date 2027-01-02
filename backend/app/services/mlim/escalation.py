@@ -19,7 +19,7 @@ def evaluate_escalation(analysis: MLIMAnalysis) -> Optional[EscalationRecord]:
     )
     high_confidence_masking = (
         analysis.asl.affective_masking_detected
-        and analysis.asl.sentiment_confidence > MASKING_CONFIDENCE_ESCALATION_THRESHOLD
+        and analysis.asl.masking_confidence > MASKING_CONFIDENCE_ESCALATION_THRESHOLD
     )
 
     if high_uncertainty_and_stress:

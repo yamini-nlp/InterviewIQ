@@ -41,6 +41,7 @@ export interface ASLOutput {
   arousal: number;
   uncertainty_s: number;
   affective_masking_detected: boolean;
+  masking_confidence?: number;
   masking_reason: string | null;
   lexicon_sentiment: string;
   lexicon_confidence: number;

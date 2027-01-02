@@ -26,6 +26,15 @@ CHEATING_EVENT_TYPES = {
     "multiple_faces", "no_face", "mic_muted", "inactivity",
 }
 MAX_PARALLEL_EVALUATIONS = 3
+INTEGRITY_WEIGHTS = {
+    "right_click": 0, "mic_muted": 0, "inactivity": 2, "window_blur": 3, "no_face": 3,
+    "tab_switch": 7, "multiple_faces": 7, "devtools_open": 7, "copy_paste": 10,
+}
+
+
+def compute_integrity_score(events: list) -> int:
+    penalty = sum(INTEGRITY_WEIGHTS.get(e.get("event_type"), 0) for e in events)
+    return max(0, 100 - penalty)
 
 
 @router.post("/generate/{session_id}")
@@ -92,7 +101,7 @@ async def generate(session_id: str, current_user: dict = Depends(llm_limit("repo
         )
         copy_pastes = sum(1 for e in integrity_events if e.get("event_type") == "copy_paste")
         total_events = len(integrity_events)
-        integrity_score = max(0, 100 - (total_events * 7))
+        integrity_score = compute_integrity_score(integrity_events)
 
         mlim_summary = {}
         if db is not None:

@@ -10,6 +10,18 @@ export interface CheatingEvent {
   metadata?: Record<string, any>;
 }
 
+const INTEGRITY_WEIGHTS: Record<CheatingEvent["type"], number> = {
+  right_click: 0,
+  mic_muted: 0,
+  inactivity: 2,
+  window_blur: 3,
+  no_face: 3,
+  tab_switch: 7,
+  multiple_faces: 7,
+  devtools_open: 7,
+  copy_paste: 10,
+};
+
 export function useCheatingDetection(
   active: boolean,
   micStreamRef?: React.MutableRefObject<MediaStream | null>,
@@ -228,7 +240,7 @@ export function useCheatingDetection(
     inactivity: countsRef.current["inactivity"] || 0,
     multiple_faces: countsRef.current["multiple_faces"] || 0,
     total_events: events.length,
-    integrity_score: Math.max(0, 100 - (events.length * 7)),
+    integrity_score: Math.max(0, 100 - events.reduce((sum, e) => sum + INTEGRITY_WEIGHTS[e.type], 0)),
   }), [events]);
 
   return { events, showWarning, warningMessage, suspended, getSummary, flushEvents, recordEvent };
