@@ -158,16 +158,3 @@ export interface MLIMEscalation {
   status: string;
   created_at: string;
 }
-
-export interface MLIMComparison {
-  mi_sentiment_only: number;
-  mi_full_signal: number;
-  mlim_strictly_more_informative: boolean;
-  sample_size: number;
-}
-
-export interface MLIMExplanation {
-  analysis_id: string;
-  attributions: FeatureAttribution[];
-  counterfactual: string;
-}

@@ -4,8 +4,6 @@ import {
   MLIMAnalysis,
   MLIMSessionSummary,
   MLIMEscalation,
-  MLIMComparison,
-  MLIMExplanation,
 } from "@/types/mlim";
 import type { LayerEvent } from "@/lib/mlim-stream";
 
@@ -109,16 +107,4 @@ export async function updateEscalation(id: string, status: "reviewed" | "resolve
     body: JSON.stringify({ status }),
   });
   if (!res.ok) throw new Error("Couldn't update the escalation");
-}
-
-export async function getMIComparison(sessionId: string): Promise<MLIMComparison> {
-  return mlimGetFetch<MLIMComparison>(`/api/mlim/session/${encodeURIComponent(sessionId)}/mi-comparison`);
-}
-
-export async function explainAnalysis(analysisId: string): Promise<MLIMExplanation> {
-  return mlimGetFetch<MLIMExplanation>(`/api/mlim/analysis/${encodeURIComponent(analysisId)}/explain`);
-}
-
-export async function getUserMIComparison(): Promise<MLIMComparison> {
-  return mlimGetFetch<MLIMComparison>("/api/mlim/user/mi-comparison");
 }

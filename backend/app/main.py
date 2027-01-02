@@ -31,6 +31,15 @@ _REQUEST_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if (
+        settings.environment == "production"
+        and not settings.proxy_shared_secret
+        and settings.backend_proxy_hops <= 0
+    ):
+        logger.warning(
+            "PROXY_SHARED_SECRET and BACKEND_PROXY_HOPS are unset: client IPs cannot be "
+            "trusted behind a proxy, so sign-in limits fall back to per-email limits"
+        )
     await connect_db()
     start_reconnect_if_needed()
     await connect_redis()
