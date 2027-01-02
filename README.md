@@ -10,6 +10,7 @@ An interview practice web app that scores answers and runs each one through a fo
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB)
 ![Next.js 15](https://img.shields.io/badge/Next.js-15-000000)
 [![Preprint](https://img.shields.io/badge/Preprint-TechRxiv-00629B)](https://doi.org/10.36227/techrxiv.177274129.99249714/v1)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 </div>
 
@@ -20,7 +21,6 @@ An interview practice web app that scores answers and runs each one through a fo
 | Interview setup | Account and privacy settings |
 |---|---|
 | ![Interview setup](docs/screenshots/setup.png) | ![Settings](docs/screenshots/settings.png) |
-
 
 ## 💡 Motivation
 
@@ -37,11 +37,11 @@ A score for content alone does not say what a candidate meant. "I'm fairly confi
 
 **Intent analysis** (for seeing how an answer may come across)
 - Affect, speech act, goal state and intent for each answer, shown layer by layer as results arrive.
-- A plain-language insights page and a queue of answers flagged for a second look.
+- A plain-language insights page with charts (answer mix, goal estimate, tone and energy by answer) and a queue of answers flagged for a second look.
 
 **Session records** (for reviewing progress)
 - Dashboard with score history, a final report and PDF export.
-- Integrity signals: tab switch, window blur, paste, right-click, developer tools, inactivity, muted mic, and no face or multiple faces. These are advisory.
+- Integrity signals: tab switch, window blur, paste, right-click, developer tools, inactivity, muted mic, and no face or multiple faces. The score weights them by type (a paste costs more than a blur; right-click and mute cost nothing). It is advisory.
 
 **Account and privacy**
 - Email and password sign-in, "sign out of all devices", data export as PDF, and account deletion.
@@ -74,7 +74,7 @@ flowchart LR
 
 | Layer | Output | How it works |
 |---|---|---|
-| ASL (affect) | Sentiment, valence, arousal, masking flag | Word lexicon with negation and intensity handling, plus an LLM pass that can also see facial-expression and voice-pace values |
+| ASL (affect) | Sentiment, valence, arousal, masking flag | Word lexicon with negation and intensity handling, plus an LLM pass that can also see facial-expression and voice-pace values and reports its own masking confidence |
 | PEL (pragmatics) | Speech acts, sarcasm, Gricean maxim violations | LLM pass with recent answers as context |
 | GSTL (goal state) | Belief over five candidate goals, drift flag | LLM likelihoods, a Bayesian update over a fixed transition matrix, KL divergence for drift |
 | IFL (intent) | One of eight intent labels, entropy, explanation | LLM distribution re-weighted by rules from PEL signals |
@@ -90,7 +90,7 @@ flowchart LR
 
 - **Degrading on failure:** each MLIM layer has a fallback marked `model_available: false`. Those results are left out of the mutual-information comparison. A database outage returns an error instead of keeping data in memory.
 - **Untrusted input:** candidate text is wrapped in delimiter tags with an instruction not to follow anything inside. This reduces prompt-injection risk but does not remove it.
-- **Auth:** httpOnly cookies, bcrypt, refresh-token rotation with reuse detection (with a short grace period for concurrent requests), rate limits and a temporary login lockout.
+- **Auth:** httpOnly cookies, bcrypt, refresh-token rotation with reuse detection (with a short grace period for concurrent requests), rate limits and a temporary login lockout. Sign-up and sign-in are limited per client IP when a trusted proxy setting provides one, and otherwise per email with a looser shared cap.
 - **Voice:** live captions use the Web Speech API while audio is recorded. Whisper's transcript is preferred, and captions are the fallback. The Done button, a spoken "that's all" or "I'm done", and the timer share one finalize step.
 - **Cost control:** per-user, per-minute limits and a daily quota on routes that call a model.
 - **Observability:** JSON logs with request IDs, `/health`, `/ready`, and Prometheus-format `/metrics`.
@@ -98,15 +98,15 @@ flowchart LR
 <a id="evaluation"></a>
 ## 🧪 Evaluation
 
-The repository contains **software tests, not a model evaluation**. Checked on 2 January 2027 at commit `6fcfabb`:
+The repository contains **software tests, not a model evaluation**. Checked on 2 January 2027 at commit `ab2cd1a`:
 
 | Check | Result |
 |---|---|
-| Backend tests (`pytest`, model calls mocked) | 74 passed |
+| Backend tests (`pytest`, model calls mocked) | 84 passed |
 | Backend lint (`ruff check .`) | Passed |
 | Frontend type check (`tsc --noEmit`) and `next build` | Passed |
 
-The tests cover the MLIM math and fallbacks, escalation rules, metrics, privacy routines and refresh tokens. There are no frontend tests. **Not measured:** intent-label accuracy, scoring quality or consistency, latency, cost, and usefulness to candidates.
+The tests cover the MLIM math and fallbacks, escalation rules, metrics, privacy routines, refresh tokens, sign-in rate limits and integrity scoring. There are no frontend tests. **Not measured:** intent-label accuracy, scoring quality or consistency, latency, cost, and usefulness to candidates.
 
 ## 🛠️ Tech stack
 
@@ -134,7 +134,8 @@ InterviewIQ/
 │   ├── hooks/             # voice, camera, integrity, timer
 │   └── lib/
 ├── docs/screenshots/
-└── docker-compose.yml
+├── docker-compose.yml
+└── LICENSE
 ```
 
 ## 🚀 Getting started
@@ -181,7 +182,7 @@ npm run dev
 Open `http://localhost:3000`. To run the tests, from `backend/` with the virtual environment active:
 
 ```bash
-GROQ_API_KEY=test JWT_SECRET=test-secret-that-is-at-least-32-characters pytest
+pytest
 ruff check .
 ```
 
@@ -227,6 +228,7 @@ Interactive docs are at `/docs` in development. All paths below start with `/api
 - **No interface** for the mutual-information comparison, per-answer explanation or fairness probe; these are API only.
 - **Third-party processing.** Answers, job descriptions, resume content and recorded audio are sent to Groq. Camera frames are analyzed in the browser; derived expression values are sent to the backend.
 - **Browser and language.** Live captions depend on Web Speech API support, and server transcription is set to English.
+- **Interviewer.** The on-screen interviewer is an animated still image, not a real person.
 
 ---
 
