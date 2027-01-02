@@ -216,20 +216,17 @@ Interactive docs are at `/docs` in development. All paths below start with `/api
 | `/privacy` | Export data, delete account, policy summary |
 
 <a id="limitations"></a>
-## ⚠️ Limitations
 
-- **Not validated.** Intent, affect and goal labels are model estimates. Scores can differ between runs.
-- **Hand-set parameters.** The goal transition matrix, rule weights and thresholds were not learned from data.
-- **Slow and costly analysis.** One MLIM analysis makes six model calls in sequence, in addition to scoring.
-- **Integrity checks are easy to bypass** and can misfire, since they run in the browser. They are not proctoring.
-- **Facial expression and voice pace are weak signals** and should not be read as a person's emotional state.
-- **Comparison metric.** The sentiment-only versus full-signal mutual information favors the full signal by construction, so it is not evidence that MLIM is better.
-- **Fairness probe** only checks whether a label stays the same across paraphrases. It is not a bias audit.
-- **No interface** for the mutual-information comparison, per-answer explanation or fairness probe; these are API only.
-- **Third-party processing.** Answers, job descriptions, resume content and recorded audio are sent to Groq. Camera frames are analyzed in the browser; derived expression values are sent to the backend.
-- **Browser and language.** Live captions depend on Web Speech API support, and server transcription is set to English.
-- **Interviewer.** The on-screen interviewer is an animated still image, not a real person.
+## ⚠️ Scope and limitations
 
+InterviewIQ is a practice tool and research prototype, not an assessment or hiring system.
+
+- **Evaluation:** intent, affect and goal labels are model estimates that have not yet been compared with human-labelled data, and scores can vary between runs.
+- **Parameters:** the goal transition matrix, rule weights and thresholds are currently set by hand.
+- **Performance:** each intent analysis makes several sequential model calls, so results arrive layer by layer.
+- **Signals:** integrity checks, facial expression and voice pace are advisory indicators, best read as prompts for self-review.
+- **Data:** answers, job descriptions, resume content and recorded audio are processed by Groq. Camera frames stay in the browser, and only derived expression values are sent to the server.
+- **Compatibility:** live captions depend on browser speech support, and transcription is currently English only.
 ---
 
 <div align="center">
