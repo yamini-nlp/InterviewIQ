@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { InsightCharts } from "@/components/mlim/InsightCharts";
 import { Button } from "@/components/ui/Button";
 import { cleanText } from "@/lib/clean-text";
 import { getEscalations, updateEscalation } from "@/lib/mlim-api";
@@ -72,6 +73,7 @@ const TRENDS: Record<string, string> = {
 const readable = (key: string) => key.replace(/_/g, " ");
 const styleOf = (label: string) =>
   STYLES[label] ?? { title: readable(label), meaning: "", tip: "Answer the question directly, with an example." };
+const goalOf = (goal: string) => GOALS[goal] ?? readable(goal);
 const toneOf = (valence: number) => (valence > 0.2 ? "Positive" : valence < -0.2 ? "Negative" : "Neutral");
 const energyOf = (arousal: number) => (arousal < 0.35 ? "Calm" : arousal < 0.65 ? "Lively" : "Intense");
 const average = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
@@ -145,6 +147,14 @@ export function PlainInsights({
         <Stat label="Progress" value={TRENDS[latest.session_trajectory] ?? "Too early to tell"} help="How things changed as you went on." />
       </div>
 
+      <InsightCharts
+        analyses={analyses}
+        titleOf={(label) => styleOf(label).title}
+        goalOf={goalOf}
+        toneOf={toneOf}
+        energyOf={energyOf}
+      />
+
       <section className="glass rounded-2xl p-6">
         <h2 className="font-display text-lg font-bold mb-3">What to work on next</h2>
         <ul className="list-disc pl-5 space-y-2 text-sm text-neutral-600">
@@ -153,7 +163,7 @@ export function PlainInsights({
           ))}
         </ul>
         <p className="mt-3 text-sm text-neutral-500">
-          Your main aim appeared to be: {GOALS[latest.dominant_goal] ?? readable(latest.dominant_goal)}.
+          Your main aim appeared to be: {goalOf(latest.dominant_goal)}.
         </p>
       </section>
 
