@@ -16,11 +16,11 @@ An interview practice web app that scores answers and runs each one through a fo
 
 ## 🖼️ Screenshots
 
-![Landing page](docs/screenshots/landing.png)
+![Landing page](Docs/landing.png)
 
 | Interview setup | Account and privacy settings |
 |---|---|
-| ![Interview setup](docs/screenshots/setup.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Interview setup](Docs/setup.png) | ![Settings](Docs/settings.png) |
 
 ## 💡 Motivation
 
