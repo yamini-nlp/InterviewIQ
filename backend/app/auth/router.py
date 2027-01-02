@@ -16,6 +16,7 @@ from app.core.login_throttle import clear_failures, ensure_not_locked, record_fa
 from app.config import settings
 from datetime import datetime, timezone, timedelta
 from pymongo.errors import DuplicateKeyError
+import hashlib
 import hmac
 import ipaddress
 import logging
@@ -37,6 +38,7 @@ _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_EMAIL_LENGTH = 254
 MAX_NAME_LENGTH = 100
 MAX_PASSWORD_BYTES = 72
+SHARED_LIMIT_MULTIPLIER = 10
 
 
 def _cookie_settings() -> tuple[bool, str]:
@@ -91,21 +93,41 @@ def _valid_ip(value: str) -> "str | None":
         return None
 
 
-def get_client_ip(request: Request) -> str:
+def resolve_client_ip(request: Request) -> tuple[str, bool]:
+    """Return the client IP and whether it came from a configured, trusted source."""
     secret = settings.proxy_shared_secret
     supplied = request.headers.get("x-proxy-secret", "")
     if secret and hmac.compare_digest(supplied.encode(), secret.encode()):
         client_ip = _valid_ip(request.headers.get("x-client-ip", ""))
         if client_ip:
-            return client_ip
+            return client_ip, True
     hops = settings.backend_proxy_hops
     if hops > 0:
         chain = [p for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
         if len(chain) >= hops:
             client_ip = _valid_ip(chain[-hops])
             if client_ip:
-                return client_ip
-    return request.client.host if request.client else "unknown"
+                return client_ip, True
+    return (request.client.host if request.client else "unknown"), False
+
+
+async def limit_auth_attempts(
+    action: str, request: Request, email: str, limit: int, window_seconds: int
+) -> str:
+    """Limit per client IP when it is trusted. Otherwise the address may be a proxy shared by
+    every visitor, so limit per email and keep only a looser cap on the shared address."""
+    client_ip, trusted = resolve_client_ip(request)
+    if trusted:
+        await check_rate_limit(f"{action}:{client_ip}", limit=limit, window_seconds=window_seconds)
+        return client_ip
+    email_hash = hashlib.sha256(email.encode("utf-8")).hexdigest()
+    await check_rate_limit(f"{action}:email:{email_hash}", limit=limit, window_seconds=window_seconds)
+    await check_rate_limit(
+        f"{action}:shared:{client_ip}",
+        limit=limit * SHARED_LIMIT_MULTIPLIER,
+        window_seconds=window_seconds,
+    )
+    return client_ip
 
 
 def _rejected_refresh(detail: str) -> JSONResponse:
@@ -139,12 +161,6 @@ class LoginRequest(BaseModel):
 
 @router.post("/register", status_code=201)
 async def register(req: RegisterRequest, request: Request, response: Response):
-    client_ip = get_client_ip(request)
-    await check_rate_limit(
-        key=f"register:{client_ip}",
-        limit=10,
-        window_seconds=3600,
-    )
     email = req.email.lower().strip()
     name = req.name.strip()
     if not email or len(email) > MAX_EMAIL_LENGTH or not _EMAIL_RE.match(email):
@@ -152,6 +168,7 @@ async def register(req: RegisterRequest, request: Request, response: Response):
     if not name or len(name) > MAX_NAME_LENGTH:
         raise HTTPException(status_code=400, detail="Please enter your name (up to 100 characters)")
     validate_password(req.password)
+    await limit_auth_attempts("register", request, email, limit=10, window_seconds=3600)
     db = get_db()
     if db is None:
         raise HTTPException(status_code=503, detail="Database unavailable")
@@ -197,9 +214,10 @@ async def login(req: LoginRequest, request: Request, response: Response):
         raise HTTPException(status_code=400, detail="Please enter a valid email address")
     if not req.password:
         raise HTTPException(status_code=400, detail="Please enter your password")
-    client_ip = get_client_ip(request)
-    await check_rate_limit(
-        key=f"login:{client_ip}",
+    client_ip = await limit_auth_attempts(
+        "login",
+        request,
+        email,
         limit=settings.rate_limit_login,
         window_seconds=settings.rate_limit_window_seconds,
     )
